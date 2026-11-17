@@ -1,0 +1,75 @@
+openapi: 3.1.0
+info:
+  title: AI协同事项管理系统 API
+  version: 0.1.0
+  description: 系统概要设计 V1.4 的可执行接口契约。当前仅包含已实现的框架级接口。
+servers:
+  - url: /api/v1
+paths:
+  /system/status:
+    get:
+      operationId: getSystemStatus
+      summary: 查询应用、数据库和 AI 服务状态
+      tags: [System]
+      responses:
+        "200":
+          description: 状态查询成功。AI 不可用不改变核心应用状态。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatusResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+components:
+  schemas:
+    DependencyStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        detail:
+          type: string
+    SystemStatus:
+      type: object
+      required: [application, database, ai]
+      properties:
+        application:
+          $ref: "#/components/schemas/DependencyStatus"
+        database:
+          $ref: "#/components/schemas/DependencyStatus"
+        ai:
+          $ref: "#/components/schemas/DependencyStatus"
+    SystemStatusResponse:
+      type: object
+      required: [data, traceId]
+      properties:
+        data:
+          $ref: "#/components/schemas/SystemStatus"
+        traceId:
+          type: string
+          format: uuid
+    ErrorResponse:
+      type: object
+      required: [code, message, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        traceId:
+          type: string
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+  responses:
+    InternalError:
+      description: 未预期的服务端错误
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+

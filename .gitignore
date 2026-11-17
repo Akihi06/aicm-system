@@ -1,0 +1,27 @@
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/*.tsbuildinfo
+
+# Backend
+backend/target/
+*.log
+
+# Runtime data
+data/
+backup/
+logs/
+upload-tmp/
+

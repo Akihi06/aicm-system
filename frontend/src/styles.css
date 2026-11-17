@@ -1,0 +1,43 @@
+:root {
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #172033;
+  background: #f4f7fb;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button { font: inherit; }
+
+.shell { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding: 56px 0 72px; }
+.hero { padding: 40px; border-radius: 24px; color: white; background: linear-gradient(135deg, #173b70, #2563a8); box-shadow: 0 20px 60px rgb(23 59 112 / 18%); }
+.eyebrow { margin: 0 0 12px; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+h1 { margin: 0; font-size: clamp(32px, 6vw, 54px); line-height: 1.12; }
+.summary { max-width: 680px; margin: 18px 0 28px; font-size: 17px; line-height: 1.75; color: #e2ecfb; }
+button { border: 0; border-radius: 10px; padding: 11px 18px; color: #173b70; background: white; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .65; cursor: wait; }
+section { margin-top: 42px; }
+h2 { margin: 0 0 18px; font-size: 24px; }
+.status-grid, .module-grid { display: grid; gap: 16px; }
+.status-grid { grid-template-columns: repeat(3, 1fr); }
+.module-grid { grid-template-columns: repeat(4, 1fr); }
+.status-card, .module-card { padding: 22px; border: 1px solid #dfe7f2; border-radius: 16px; background: white; box-shadow: 0 8px 26px rgb(42 65 100 / 6%); }
+.status-card { display: flex; justify-content: space-between; align-items: center; }
+.status-card strong { font-size: 13px; }
+.up { color: #147a4f; }
+.down, .error { color: #b42318; }
+.trace { color: #667085; font-size: 13px; }
+.module-card > span { color: #2563a8; font-size: 13px; font-weight: 700; }
+.module-card h3 { margin: 10px 0 8px; font-size: 18px; }
+.module-card p { margin: 0; color: #667085; line-height: 1.6; }
+
+@media (max-width: 860px) {
+  .module-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 560px) {
+  .shell { padding-top: 24px; }
+  .hero { padding: 28px 22px; border-radius: 18px; }
+  .status-grid, .module-grid { grid-template-columns: 1fr; }
+}
+
