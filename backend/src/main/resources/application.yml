@@ -49,3 +49,12 @@ aicm:
     connect-timeout: 1s
     read-timeout: 2s
 
+spring:
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://ollama:11434}
+      chat:
+        model: qwen3-vl:4b-instruct-q4_K_M
+        options:
+          temperature: 0
+          num-predict: 1024
