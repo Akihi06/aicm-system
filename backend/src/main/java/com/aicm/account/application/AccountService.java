@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,7 @@ public class AccountService {
     private final SecureRandom secureRandom;
     private final String dummyPasswordHash;
 
+    @Autowired
     public AccountService(AccountRepository accountRepository, PasswordEncoder passwordEncoder) {
         this(accountRepository, passwordEncoder, Clock.systemUTC(), new SecureRandom());
     }
