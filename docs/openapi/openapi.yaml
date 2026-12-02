@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: AI协同事项管理系统 API
   version: 0.1.0
-  description: 系统概要设计 V1.4 的可执行接口契约。当前仅包含已实现的框架级接口。
+  description: 系统概要设计的可执行接口契约，覆盖账号会话、共享空间、共享事项与协作通知。
 servers:
   - url: /api/v1
 paths:
@@ -139,7 +139,136 @@ paths:
                 $ref: "#/components/schemas/SystemStatusResponse"
         "500":
           $ref: "#/components/responses/InternalError"
+  /spaces:
+    get:
+      operationId: listSpaces
+      summary: 查询当前用户可访问的共享空间
+      tags: [Collaboration]
+      responses: { "200": { description: 查询成功 } }
+    post:
+      operationId: createSpace
+      summary: 创建共享空间，创建者成为唯一空间管理员
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses: { "201": { description: 创建成功 } }
+  /spaces/{spaceId}:
+    parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+    get:
+      operationId: getSpace
+      summary: 查询共享空间及当前成员
+      tags: [Collaboration]
+      responses: { "200": { description: 查询成功 } }
+    patch:
+      operationId: updateSpace
+      summary: 修改空间名称或说明
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/IfMatch" }, { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses: { "200": { description: 修改成功 } }
+    delete:
+      operationId: dissolveSpace
+      summary: 经确认后解散空间并清理普通协作数据
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/IfMatch" }, { name: confirmed, in: query, required: true, schema: { type: boolean, const: true } } ]
+      responses: { "204": { description: 已解散 } }
+  /spaces/{spaceId}/members:
+    get:
+      operationId: listSpaceMembers
+      summary: 查询当前空间成员
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+      responses: { "200": { description: 查询成功 } }
+  /spaces/{spaceId}/changes:
+    get:
+      operationId: listSpaceChanges
+      summary: 查询空间重要变更记录
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+      responses: { "200": { description: 查询成功 } }
+  /spaces/{spaceId}/members/{memberId}:
+    delete:
+      operationId: removeSpaceMember
+      summary: 移除普通成员，历史执行记录保留
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/SpaceId" }, { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }, { name: confirmed, in: query, required: true, schema: { type: boolean, const: true } } ]
+      responses: { "204": { description: 已移除 } }
+  /spaces/{spaceId}/invitations:
+    post:
+      operationId: inviteSpaceMember
+      summary: 邀请账号加入空间
+      tags: [Collaboration]
+      parameters: [ { $ref: "#/components/parameters/SpaceId" }, { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses: { "201": { description: 邀请已创建 } }
+  /invitations:
+    get:
+      operationId: listPendingInvitations
+      summary: 查询当前用户待处理邀请
+      tags: [Collaboration]
+      responses: { "200": { description: 查询成功 } }
+  /invitations/{invitationId}/responses:
+    post:
+      operationId: respondSpaceInvitation
+      summary: 接受或拒绝空间邀请
+      tags: [Collaboration]
+      parameters: [ { name: invitationId, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses: { "200": { description: 已处理 } }
+  /tasks:
+    post:
+      operationId: createSharedTask
+      summary: 创建共享事项及执行人记录
+      tags: [SharedTask]
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses: { "201": { description: 创建成功 } }
+  /spaces/{spaceId}/tasks:
+    get:
+      operationId: listSharedTasks
+      summary: 查询空间事项及到期提示状态
+      tags: [SharedTask]
+      parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+      responses: { "200": { description: 查询成功 } }
+  /tasks/{taskId}:
+    parameters: [ { $ref: "#/components/parameters/TaskId" } ]
+    get: { operationId: getSharedTask, summary: 查询共享事项详情, tags: [SharedTask], responses: { "200": { description: 查询成功 } } }
+    patch:
+      operationId: updateSharedTask
+      summary: 修改共享事项公共字段
+      tags: [SharedTask]
+      parameters: [ { $ref: "#/components/parameters/IfMatch" }, { $ref: "#/components/parameters/IdempotencyKey" } ]
+      responses: { "200": { description: 修改成功 } }
+    delete:
+      operationId: deleteSharedTask
+      summary: 经确认后删除共享事项
+      tags: [SharedTask]
+      parameters: [ { $ref: "#/components/parameters/IfMatch" }, { name: confirmed, in: query, required: true, schema: { type: boolean, const: true } } ]
+      responses: { "204": { description: 已删除 } }
+  /tasks/{taskId}/executors:
+    put:
+      operationId: replaceTaskExecutors
+      summary: 调整执行人并归档被移除者的状态
+      tags: [SharedTask]
+      parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ]
+      responses: { "200": { description: 调整成功 } }
+  /tasks/{taskId}/execution-status:
+    patch:
+      operationId: updateOwnExecutionStatus
+      summary: 执行人更新自己的执行状态
+      tags: [SharedTask]
+      parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ]
+      responses: { "200": { description: 更新成功 } }
+  /tasks/{taskId}/comments:
+    get: { operationId: listTaskComments, summary: 查询不可编辑的事项评论, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "200": { description: 查询成功 } } }
+    post: { operationId: addTaskComment, summary: 添加事项评论, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "201": { description: 添加成功 } } }
+  /tasks/{taskId}/changes:
+    get: { operationId: listTaskChanges, summary: 查询事项重要变更记录, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "200": { description: 查询成功 } } }
+  /notifications:
+    get: { operationId: listCollaborationNotifications, summary: 查询当前仍有权限查看的协作通知, tags: [Notification], responses: { "200": { description: 查询成功 } } }
+  /notifications/{notificationId}/read:
+    patch: { operationId: readCollaborationNotification, summary: 标记协作通知已读, tags: [Notification], parameters: [ { name: notificationId, in: path, required: true, schema: { type: string, format: uuid } } ], responses: { "200": { description: 标记成功 } } }
 components:
+  parameters:
+    SpaceId: { name: spaceId, in: path, required: true, schema: { type: string, format: uuid } }
+    TaskId: { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
+    IfMatch: { name: If-Match, in: header, required: true, schema: { type: integer, format: int64, minimum: 0 } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
   schemas:
     RegisterAccountRequest:
       type: object

@@ -25,6 +25,7 @@ onMounted(() => {
         <button v-if="account.account" type="button" :disabled="account.loading" @click="account.logout">
           退出 {{ account.account.username }}
         </button>
+        <RouterLink v-if="account.account" class="button-link" to="/collaboration">进入共享协作</RouterLink>
         <RouterLink v-else class="button-link" to="/account">登录 / 注册</RouterLink>
       </div>
     </header>

@@ -25,7 +25,11 @@ public class SecurityConfig {
                         "/api/v1/sessions",
                         "/api/v1/sessions/current",
                         "/api/v1/accounts/current/password",
-                        "/api/v1/accounts/password-resets"
+                        "/api/v1/accounts/password-resets",
+                        "/api/v1/spaces/**",
+                        "/api/v1/tasks/**",
+                        "/api/v1/invitations/**",
+                        "/api/v1/notifications/**"
                 ))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(

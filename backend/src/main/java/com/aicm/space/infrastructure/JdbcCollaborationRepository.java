@@ -1,0 +1,138 @@
+package com.aicm.space.infrastructure;
+
+import com.aicm.notification.domain.Notification;
+import com.aicm.space.application.CollaborationRepository;
+import com.aicm.space.domain.*;
+import com.aicm.task.domain.*;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class JdbcCollaborationRepository implements CollaborationRepository {
+    private final JdbcTemplate jdbc;
+
+    public JdbcCollaborationRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    @Override public void insertSpace(Space s) {
+        jdbc.update("INSERT INTO spaces(space_id,creator_id,name,description,status,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                s.id(), s.creatorId(), s.name(), s.description(), s.status().name(), s.version(), ts(s.createdAt()), ts(s.updatedAt()));
+    }
+    @Override public Optional<Space> findSpace(String id) { return one("SELECT * FROM spaces WHERE space_id=?", this::space, id); }
+    @Override public List<Space> findSpacesForUser(String userId) {
+        return jdbc.query("SELECT s.* FROM spaces s JOIN space_members m ON m.space_id=s.space_id WHERE m.user_id=? AND m.ended_at IS NULL AND s.status='ACTIVE' ORDER BY s.updated_at DESC", this::space, userId);
+    }
+    @Override public boolean updateSpace(String id,long version,String name,String description,Instant updatedAt) {
+        return jdbc.update("UPDATE spaces SET name=?,description=?,version=version+1,updated_at=? WHERE space_id=? AND version=? AND status='ACTIVE'",
+                name,description,ts(updatedAt),id,version)==1;
+    }
+    @Override public boolean dissolveSpace(String id,long version,Instant at) {
+        return jdbc.update("UPDATE spaces SET status='DISSOLVED',dissolved_at=?,version=version+1,updated_at=? WHERE space_id=? AND version=? AND status='ACTIVE'",
+                ts(at),ts(at),id,version)==1;
+    }
+    @Override public void deleteNotificationsForSpace(String spaceId) {
+        jdbc.update("DELETE FROM change_notifications WHERE (notification_target_type='SPACE' AND notification_target_id=?) OR (notification_target_type='TASK' AND notification_target_id IN (SELECT task_id FROM shared_tasks WHERE space_id=?)) OR (notification_target_type='INVITATION' AND notification_target_id IN (SELECT invitation_id FROM space_invitations WHERE space_id=?))",spaceId,spaceId,spaceId);
+    }
+    @Override public void deleteTasksForSpace(String spaceId) { jdbc.update("DELETE FROM shared_tasks WHERE space_id=?",spaceId); }
+
+    @Override public void insertMember(SpaceMember m) {
+        jdbc.update("INSERT INTO space_members(membership_id,space_id,user_id,role,joined_at,ended_at) VALUES(?,?,?,?,?,?)",
+                m.id(),m.spaceId(),m.userId(),m.role().name(),ts(m.joinedAt()),ts(m.endedAt()));
+    }
+    @Override public void activateMember(SpaceMember m) {
+        jdbc.update("INSERT INTO space_members(membership_id,space_id,user_id,role,joined_at,ended_at) VALUES(?,?,?,?,?,NULL) ON DUPLICATE KEY UPDATE membership_id=VALUES(membership_id),role='MEMBER',joined_at=VALUES(joined_at),ended_at=NULL",
+                m.id(),m.spaceId(),m.userId(),m.role().name(),ts(m.joinedAt()));
+    }
+    @Override public Optional<SpaceMember> findActiveMember(String spaceId,String userId) {
+        return one("SELECT m.*,a.username FROM space_members m JOIN accounts a ON a.account_id=m.user_id WHERE m.space_id=? AND m.user_id=? AND m.ended_at IS NULL",this::member,spaceId,userId);
+    }
+    @Override public List<SpaceMember> findActiveMembers(String spaceId) {
+        return jdbc.query("SELECT m.*,a.username FROM space_members m JOIN accounts a ON a.account_id=m.user_id WHERE m.space_id=? AND m.ended_at IS NULL ORDER BY m.joined_at",this::member,spaceId);
+    }
+    @Override public boolean endMember(String spaceId,String userId,Instant at) {
+        return jdbc.update("UPDATE space_members SET ended_at=? WHERE space_id=? AND user_id=? AND ended_at IS NULL AND role='MEMBER'",ts(at),spaceId,userId)==1;
+    }
+    @Override public void endAllMembers(String spaceId,Instant at) { jdbc.update("UPDATE space_members SET ended_at=? WHERE space_id=? AND ended_at IS NULL",ts(at),spaceId); }
+    @Override public void insertSpaceChange(SpaceChangeRecord c) { jdbc.update("INSERT INTO space_change_records(change_id,space_id,operator_id,change_type,before_json,after_json,created_at) VALUES(?,?,?,?,?,?,?)",c.id(),c.spaceId(),c.operatorId(),c.changeType(),c.beforeJson(),c.afterJson(),ts(c.createdAt())); }
+    @Override public List<SpaceChangeRecord> findSpaceChanges(String spaceId) { return jdbc.query("SELECT c.*,a.username operator_username FROM space_change_records c JOIN accounts a ON a.account_id=c.operator_id WHERE c.space_id=? ORDER BY c.created_at,c.change_id",this::spaceChange,spaceId); }
+
+    @Override public Optional<String> findAccountId(String username) { return scalar("SELECT account_id FROM accounts WHERE username=? AND status='ACTIVE'",username); }
+    @Override public Optional<String> findUsername(String userId) { return scalar("SELECT username FROM accounts WHERE account_id=?",userId); }
+    @Override public void insertInvitation(SpaceInvitation i) {
+        jdbc.update("INSERT INTO space_invitations(invitation_id,space_id,inviter_id,invitee_id,message,status,responded_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                i.id(),i.spaceId(),i.inviterId(),i.inviteeId(),i.message(),i.status().name(),ts(i.respondedAt()),ts(i.createdAt()));
+    }
+    @Override public Optional<SpaceInvitation> findInvitation(String id) {
+        return one("SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id WHERE i.invitation_id=?",this::invitation,id);
+    }
+    @Override public Optional<SpaceInvitation> findPendingInvitation(String spaceId,String inviteeId) {
+        return one("SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id WHERE i.space_id=? AND i.invitee_id=? AND i.status='PENDING'",this::invitation,spaceId,inviteeId);
+    }
+    @Override public List<SpaceInvitation> findPendingInvitationsForUser(String userId) {
+        return jdbc.query("SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id WHERE i.invitee_id=? AND i.status='PENDING' AND s.status='ACTIVE' ORDER BY i.created_at DESC",this::invitation,userId);
+    }
+    @Override public boolean respondInvitation(String id,String inviteeId,String status,Instant at) {
+        return jdbc.update("UPDATE space_invitations SET status=?,responded_at=? WHERE invitation_id=? AND invitee_id=? AND status='PENDING'",status,ts(at),id,inviteeId)==1;
+    }
+    @Override public void cancelPendingInvitations(String spaceId,Instant at) { jdbc.update("UPDATE space_invitations SET status='CANCELLED',responded_at=? WHERE space_id=? AND status='PENDING'",ts(at),spaceId); }
+
+    @Override public void insertTask(SharedTask t) {
+        jdbc.update("INSERT INTO shared_tasks(task_id,creator_id,space_id,title,requirement_text,due_at,execution_mode,overall_status,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                t.id(),t.creatorId(),t.spaceId(),t.title(),t.requirement(),ts(t.dueAt()),t.executionMode().name(),t.overallStatus().name(),t.version(),ts(t.createdAt()),ts(t.updatedAt()));
+    }
+    @Override public Optional<SharedTask> findTask(String id) { return one("SELECT * FROM shared_tasks WHERE task_id=?",this::task,id); }
+    @Override public List<SharedTask> findTasksForSpace(String spaceId) { return jdbc.query("SELECT * FROM shared_tasks WHERE space_id=? ORDER BY due_at IS NULL,due_at,created_at",this::task,spaceId); }
+    @Override public boolean updateTask(String id,long version,String title,String requirement,Instant dueAt,ExecutionStatus status,Instant at) {
+        return jdbc.update("UPDATE shared_tasks SET title=?,requirement_text=?,due_at=?,overall_status=?,version=version+1,updated_at=? WHERE task_id=? AND version=?",
+                title,requirement,ts(dueAt),status.name(),ts(at),id,version)==1;
+    }
+    @Override public boolean updateTaskStatus(String id,long version,ExecutionStatus status,Instant at) {
+        return jdbc.update("UPDATE shared_tasks SET overall_status=?,version=version+1,updated_at=? WHERE task_id=? AND version=?",status.name(),ts(at),id,version)==1;
+    }
+    @Override public boolean deleteTask(String id,long version) { return jdbc.update("DELETE FROM shared_tasks WHERE task_id=? AND version=?",id,version)==1; }
+
+    @Override public void insertExecutor(TaskExecutor e) { jdbc.update("INSERT INTO task_executors(task_id,user_id,execution_status,started_at,completed_at,version) VALUES(?,?,?,?,?,?)",e.taskId(),e.userId(),e.status().name(),ts(e.startedAt()),ts(e.completedAt()),e.version()); }
+    @Override public List<TaskExecutor> findExecutors(String taskId) { return jdbc.query("SELECT e.*,a.username FROM task_executors e JOIN accounts a ON a.account_id=e.user_id WHERE e.task_id=? ORDER BY a.username",this::executor,taskId); }
+    @Override public Optional<TaskExecutor> findExecutor(String taskId,String userId) { return one("SELECT e.*,a.username FROM task_executors e JOIN accounts a ON a.account_id=e.user_id WHERE e.task_id=? AND e.user_id=?",this::executor,taskId,userId); }
+    @Override public void archiveAndDeleteExecutor(String taskId,String userId,String archivedBy,Instant archivedAt) {
+        jdbc.update("INSERT INTO task_executor_history(history_id,task_id,user_id,execution_status,started_at,completed_at,archived_at,archived_by) SELECT UUID(),task_id,user_id,execution_status,started_at,completed_at,?,? FROM task_executors WHERE task_id=? AND user_id=?",ts(archivedAt),archivedBy,taskId,userId);
+        jdbc.update("DELETE FROM task_executors WHERE task_id=? AND user_id=?",taskId,userId);
+    }
+    @Override public boolean updateExecutorStatus(String taskId,String userId,long version,ExecutionStatus status,Instant started,Instant completed) {
+        return jdbc.update("UPDATE task_executors SET execution_status=?,started_at=?,completed_at=?,version=version+1 WHERE task_id=? AND user_id=? AND version=?",status.name(),ts(started),ts(completed),taskId,userId,version)==1;
+    }
+
+    @Override public void insertComment(TaskComment c) { jdbc.update("INSERT INTO task_comments(comment_id,task_id,author_id,content,created_at) VALUES(?,?,?,?,?)",c.id(),c.taskId(),c.authorId(),c.content(),ts(c.createdAt())); }
+    @Override public List<TaskComment> findComments(String taskId) { return jdbc.query("SELECT c.*,a.username author_username FROM task_comments c JOIN accounts a ON a.account_id=c.author_id WHERE c.task_id=? ORDER BY c.created_at,c.comment_id",this::comment,taskId); }
+    @Override public void insertChange(TaskChangeRecord c) { jdbc.update("INSERT INTO task_change_records(change_id,task_id,operator_id,change_type,before_json,after_json,created_at) VALUES(?,?,?,?,?,?,?)",c.id(),c.taskId(),c.operatorId(),c.changeType(),c.beforeJson(),c.afterJson(),ts(c.createdAt())); }
+    @Override public List<TaskChangeRecord> findChanges(String taskId) { return jdbc.query("SELECT c.*,a.username operator_username FROM task_change_records c JOIN accounts a ON a.account_id=c.operator_id WHERE c.task_id=? ORDER BY c.created_at,c.change_id",this::change,taskId); }
+
+    @Override public void insertNotification(Notification n) { jdbc.update("INSERT INTO change_notifications(notification_id,recipient_id,event_id,notification_state,read_at,notification_target_type,notification_target_id,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)",n.id(),n.recipientId(),n.eventId(),n.state(),ts(n.readAt()),n.targetType(),n.targetId(),n.payloadJson(),ts(n.createdAt())); }
+    @Override public List<Notification> findNotifications(String recipientId,int limit,int offset) { return jdbc.query("SELECT * FROM change_notifications WHERE recipient_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",this::notification,recipientId,limit,offset); }
+    @Override public long countNotifications(String recipientId) { return jdbc.queryForObject("SELECT COUNT(*) FROM change_notifications WHERE recipient_id=?",Long.class,recipientId); }
+    @Override public long countUnreadNotifications(String recipientId) { return jdbc.queryForObject("SELECT COUNT(*) FROM change_notifications WHERE recipient_id=? AND notification_state='UNREAD'",Long.class,recipientId); }
+    @Override public boolean markNotificationRead(String id,String recipientId,Instant at) { return jdbc.update("UPDATE change_notifications SET notification_state='READ',read_at=COALESCE(read_at,?) WHERE notification_id=? AND recipient_id=?",ts(at),id,recipientId)==1; }
+
+    @Override public Optional<String> findIdempotentResult(String userId,String operation,String key) { return scalar("SELECT result_id FROM idempotency_records WHERE user_id=? AND operation_name=? AND idempotency_key=?",userId,operation,key); }
+    @Override public void insertIdempotentResult(String userId,String operation,String key,String resultId,Instant at) { jdbc.update("INSERT INTO idempotency_records(user_id,operation_name,idempotency_key,result_id,created_at) VALUES(?,?,?,?,?)",userId,operation,key,resultId,ts(at)); }
+
+    private Space space(ResultSet r,int n)throws SQLException { return new Space(r.getString("space_id"),r.getString("creator_id"),r.getString("name"),r.getString("description"),SpaceStatus.valueOf(r.getString("status")),r.getLong("version"),instant(r,"created_at"),instant(r,"updated_at")); }
+    private SpaceMember member(ResultSet r,int n)throws SQLException { return new SpaceMember(r.getString("membership_id"),r.getString("space_id"),r.getString("user_id"),r.getString("username"),SpaceRole.valueOf(r.getString("role")),instant(r,"joined_at"),instant(r,"ended_at")); }
+    private SpaceChangeRecord spaceChange(ResultSet r,int n)throws SQLException { return new SpaceChangeRecord(r.getString("change_id"),r.getString("space_id"),r.getString("operator_id"),r.getString("operator_username"),r.getString("change_type"),r.getString("before_json"),r.getString("after_json"),instant(r,"created_at")); }
+    private SpaceInvitation invitation(ResultSet r,int n)throws SQLException { return new SpaceInvitation(r.getString("invitation_id"),r.getString("space_id"),r.getString("space_name"),r.getString("inviter_id"),r.getString("invitee_id"),r.getString("invitee_username"),r.getString("message"),InvitationStatus.valueOf(r.getString("status")),instant(r,"responded_at"),instant(r,"created_at")); }
+    private SharedTask task(ResultSet r,int n)throws SQLException { return new SharedTask(r.getString("task_id"),r.getString("creator_id"),r.getString("space_id"),r.getString("title"),r.getString("requirement_text"),instant(r,"due_at"),ExecutionMode.valueOf(r.getString("execution_mode")),ExecutionStatus.valueOf(r.getString("overall_status")),r.getLong("version"),instant(r,"created_at"),instant(r,"updated_at")); }
+    private TaskExecutor executor(ResultSet r,int n)throws SQLException { return new TaskExecutor(r.getString("task_id"),r.getString("user_id"),r.getString("username"),ExecutionStatus.valueOf(r.getString("execution_status")),instant(r,"started_at"),instant(r,"completed_at"),r.getLong("version")); }
+    private TaskComment comment(ResultSet r,int n)throws SQLException { return new TaskComment(r.getString("comment_id"),r.getString("task_id"),r.getString("author_id"),r.getString("author_username"),r.getString("content"),instant(r,"created_at")); }
+    private TaskChangeRecord change(ResultSet r,int n)throws SQLException { return new TaskChangeRecord(r.getString("change_id"),r.getString("task_id"),r.getString("operator_id"),r.getString("operator_username"),r.getString("change_type"),r.getString("before_json"),r.getString("after_json"),instant(r,"created_at")); }
+    private Notification notification(ResultSet r,int n)throws SQLException { return new Notification(r.getString("notification_id"),r.getString("recipient_id"),r.getString("event_id"),r.getString("notification_state"),instant(r,"read_at"),r.getString("notification_target_type"),r.getString("notification_target_id"),r.getString("payload_json"),instant(r,"created_at")); }
+    private <T> Optional<T> one(String sql,org.springframework.jdbc.core.RowMapper<T> mapper,Object...args){try{return Optional.ofNullable(jdbc.queryForObject(sql,mapper,args));}catch(EmptyResultDataAccessException e){return Optional.empty();}}
+    private Optional<String> scalar(String sql,Object...args){try{return Optional.ofNullable(jdbc.queryForObject(sql,String.class,args));}catch(EmptyResultDataAccessException e){return Optional.empty();}}
+    private static Timestamp ts(Instant value){return value==null?null:Timestamp.from(value);}
+    private static Instant instant(ResultSet r,String column)throws SQLException{Timestamp value=r.getTimestamp(column);return value==null?null:value.toInstant();}
+}
