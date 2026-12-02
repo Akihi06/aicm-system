@@ -6,6 +6,125 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /accounts:
+    post:
+      operationId: registerAccount
+      summary: 注册普通用户账号
+      tags: [Account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterAccountRequest"
+      responses:
+        "201":
+          description: 账号注册成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /sessions:
+    post:
+      operationId: createSession
+      summary: 使用用户名和密码登录
+      tags: [Session]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: 登录成功，服务端通过 HttpOnly Cookie 维持会话
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/AuthenticationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /sessions/current:
+    get:
+      operationId: getCurrentSession
+      summary: 查询当前登录账号
+      tags: [Session]
+      responses:
+        "200":
+          description: 当前会话有效
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountResponse"
+        "401":
+          $ref: "#/components/responses/AuthenticationError"
+    delete:
+      operationId: deleteCurrentSession
+      summary: 退出当前会话
+      tags: [Session]
+      responses:
+        "200":
+          description: 当前会话已注销
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogoutResponse"
+        "401":
+          $ref: "#/components/responses/AuthenticationError"
+  /accounts/current/password:
+    put:
+      operationId: changePassword
+      summary: 验证原密码后修改密码并换发恢复码
+      tags: [Account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: 密码已修改，全部旧会话和旧恢复码失效
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialChangeResponse"
+        "401":
+          $ref: "#/components/responses/AuthenticationError"
+  /accounts/password-resets:
+    post:
+      operationId: resetPassword
+      summary: 使用账号和恢复码重置密码
+      tags: [Account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "200":
+          description: 密码已重置并换发恢复码，不自动登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialChangeResponse"
+        "401":
+          $ref: "#/components/responses/AuthenticationError"
   /system/status:
     get:
       operationId: getSystemStatus
@@ -22,6 +141,122 @@ paths:
           $ref: "#/components/responses/InternalError"
 components:
   schemas:
+    RegisterAccountRequest:
+      type: object
+      required: [username, password, passwordConfirmation]
+      properties:
+        username:
+          type: string
+          minLength: 4
+          maxLength: 32
+          pattern: "^[A-Za-z0-9_]+$"
+        password:
+          type: string
+          format: password
+          minLength: 15
+          maxLength: 64
+          writeOnly: true
+        passwordConfirmation:
+          type: string
+          format: password
+          minLength: 15
+          maxLength: 64
+          writeOnly: true
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          maxLength: 32
+        password:
+          type: string
+          format: password
+          maxLength: 64
+          writeOnly: true
+    Account:
+      type: object
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+    RecoveryCodeResult:
+      type: object
+      required: [recoveryCode, recoveryCodeNotice]
+      properties:
+        recoveryCode:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+          writeOnly: true
+        recoveryCodeNotice:
+          type: string
+    RegistrationResult:
+      allOf:
+        - $ref: "#/components/schemas/RecoveryCodeResult"
+        - type: object
+          required: [account]
+          properties:
+            account:
+              $ref: "#/components/schemas/Account"
+    RegistrationResponse:
+      type: object
+      required: [data, traceId]
+      properties:
+        data:
+          $ref: "#/components/schemas/RegistrationResult"
+        traceId:
+          type: string
+    ChangePasswordRequest:
+      type: object
+      required: [oldPassword, newPassword, newPasswordConfirmation]
+      properties:
+        oldPassword: { type: string, format: password, writeOnly: true }
+        newPassword: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
+        newPasswordConfirmation: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
+    ResetPasswordRequest:
+      type: object
+      required: [username, recoveryCode, newPassword, newPasswordConfirmation]
+      properties:
+        username: { type: string, minLength: 4, maxLength: 32 }
+        recoveryCode: { type: string, writeOnly: true }
+        newPassword: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
+        newPasswordConfirmation: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
+    CredentialChangeResponse:
+      type: object
+      required: [data, traceId]
+      properties:
+        data:
+          $ref: "#/components/schemas/RecoveryCodeResult"
+        traceId:
+          type: string
+    AccountResponse:
+      type: object
+      required: [data, traceId]
+      properties:
+        data:
+          $ref: "#/components/schemas/Account"
+        traceId:
+          type: string
+          format: uuid
+    LogoutResult:
+      type: object
+      required: [loggedOut]
+      properties:
+        loggedOut:
+          type: boolean
+          const: true
+    LogoutResponse:
+      type: object
+      required: [data, traceId]
+      properties:
+        data:
+          $ref: "#/components/schemas/LogoutResult"
+        traceId:
+          type: string
+          format: uuid
     DependencyStatus:
       type: object
       required: [status]
@@ -66,6 +301,24 @@ components:
             type: object
             additionalProperties: true
   responses:
+    ValidationError:
+      description: 请求字段校验失败
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AuthenticationError:
+      description: 会话无效或登录凭据错误
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AccountConflict:
+      description: 账号已经被使用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     InternalError:
       description: 未预期的服务端错误
       content:

@@ -8,6 +8,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button { font: inherit; }
+a { color: inherit; }
 
 .shell { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding: 56px 0 72px; }
 .hero { padding: 40px; border-radius: 24px; color: white; background: linear-gradient(135deg, #173b70, #2563a8); box-shadow: 0 20px 60px rgb(23 59 112 / 18%); }
@@ -16,6 +17,8 @@ h1 { margin: 0; font-size: clamp(32px, 6vw, 54px); line-height: 1.12; }
 .summary { max-width: 680px; margin: 18px 0 28px; font-size: 17px; line-height: 1.75; color: #e2ecfb; }
 button { border: 0; border-radius: 10px; padding: 11px 18px; color: #173b70; background: white; font-weight: 700; cursor: pointer; }
 button:disabled { opacity: .65; cursor: wait; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.button-link { display: inline-flex; align-items: center; border-radius: 10px; padding: 11px 18px; color: #173b70; background: white; font-weight: 700; text-decoration: none; }
 section { margin-top: 42px; }
 h2 { margin: 0 0 18px; font-size: 24px; }
 .status-grid, .module-grid { display: grid; gap: 16px; }
@@ -30,6 +33,20 @@ h2 { margin: 0 0 18px; font-size: 24px; }
 .module-card > span { color: #2563a8; font-size: 13px; font-weight: 700; }
 .module-card h3 { margin: 10px 0 8px; font-size: 18px; }
 .module-card p { margin: 0; color: #667085; line-height: 1.6; }
+
+.auth-shell { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; }
+.auth-card { width: min(460px, 100%); padding: 36px; border: 1px solid #dfe7f2; border-radius: 22px; background: white; box-shadow: 0 20px 60px rgb(23 59 112 / 12%); }
+.auth-card .eyebrow { margin-top: 28px; color: #2563a8; }
+.auth-card h1 { color: #172033; font-size: 36px; }
+.back-link { color: #52657f; text-decoration: none; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 28px 0 22px; padding: 4px; border-radius: 12px; background: #eef3f9; }
+.auth-tabs button { color: #52657f; background: transparent; }
+.auth-tabs button.active { color: #173b70; background: white; box-shadow: 0 2px 8px rgb(23 59 112 / 10%); }
+.auth-card form { display: grid; gap: 16px; }
+.auth-card label { display: grid; gap: 7px; color: #344054; font-size: 14px; font-weight: 700; }
+.auth-card input { width: 100%; border: 1px solid #cbd6e5; border-radius: 10px; padding: 11px 12px; color: #172033; background: white; font: inherit; }
+.auth-card input:focus { outline: 3px solid rgb(37 99 168 / 14%); border-color: #2563a8; }
+.auth-card .primary-button { margin-top: 4px; color: white; background: #1f5f9f; }
 
 @media (max-width: 860px) {
   .module-grid { grid-template-columns: repeat(2, 1fr); }

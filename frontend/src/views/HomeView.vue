@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { moduleCatalog } from '../domain/moduleCatalog'
+import { useAccountStore } from '../stores/account'
 import { useSystemStore } from '../stores/system'
 
 const system = useSystemStore()
-onMounted(() => system.refresh())
+const account = useAccountStore()
+onMounted(() => {
+  system.refresh()
+  account.restore()
+})
 </script>
 
 <template>
@@ -13,9 +18,15 @@ onMounted(() => system.refresh())
       <p class="eyebrow">AICM · 设计基线 V1.4</p>
       <h1>AI协同事项管理系统</h1>
       <p class="summary">框架已按八个设计模块建立。业务能力将从接口契约和领域规则开始逐步实现。</p>
-      <button type="button" :disabled="system.loading" @click="system.refresh">
-        {{ system.loading ? '检查中…' : '检查服务状态' }}
-      </button>
+      <div class="hero-actions">
+        <button type="button" :disabled="system.loading" @click="system.refresh">
+          {{ system.loading ? '检查中…' : '检查服务状态' }}
+        </button>
+        <button v-if="account.account" type="button" :disabled="account.loading" @click="account.logout">
+          退出 {{ account.account.username }}
+        </button>
+        <RouterLink v-else class="button-link" to="/account">登录 / 注册</RouterLink>
+      </div>
     </header>
 
     <section aria-labelledby="status-title">
