@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
 import AccountView from '../views/AccountView.vue'
+import CollaborationView from '../views/CollaborationView.vue'
 
 export default createRouter({
   history: createWebHistory(),
@@ -15,6 +16,7 @@ export default createRouter({
       name: 'account',
       component: AccountView,
     },
+    { path: '/collaboration', name: 'collaboration', component: CollaborationView },
   ],
 })
 

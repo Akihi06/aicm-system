@@ -1,0 +1,338 @@
+package com.aicm.space.application;
+
+import com.aicm.notification.domain.Notification;
+import com.aicm.space.domain.*;
+import com.aicm.task.domain.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class CollaborationService {
+    private final CollaborationRepository repository;
+    private final ObjectMapper objectMapper;
+    private final Clock clock;
+
+    public CollaborationService(CollaborationRepository repository, ObjectMapper objectMapper) {
+        this(repository, objectMapper, Clock.systemUTC());
+    }
+
+    CollaborationService(CollaborationRepository repository, ObjectMapper objectMapper, Clock clock) {
+        this.repository = repository;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public Space createSpace(String userId, String key, String name, String description) {
+        validateKey(key);
+        Optional<String> previous = repository.findIdempotentResult(userId, "CREATE_SPACE", key);
+        if (previous.isPresent()) return requireSpace(previous.get());
+        String cleanName = required(name, 100, "空间名称");
+        String cleanDescription = optional(description, 1000, "空间描述");
+        Instant now = now();
+        Space space = new Space(id(), userId, cleanName, cleanDescription, SpaceStatus.ACTIVE, 0, now, now);
+        repository.insertSpace(space);
+        repository.insertMember(new SpaceMember(id(), space.id(), userId,
+                repository.findUsername(userId).orElse(""), SpaceRole.SPACE_ADMIN, now, null));
+        spaceChange(space.id(), userId, "CREATED", null, Map.of("name", space.name()));
+        repository.insertIdempotentResult(userId, "CREATE_SPACE", key, space.id(), now);
+        return space;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Space> listSpaces(String userId) { return repository.findSpacesForUser(userId); }
+
+    @Transactional(readOnly = true)
+    public SpaceDetails getSpace(String userId, String spaceId) {
+        Space space = activeSpace(spaceId);
+        requireMember(spaceId, userId);
+        return new SpaceDetails(space, repository.findActiveMembers(spaceId));
+    }
+
+    @Transactional
+    public Space updateSpace(String userId, String spaceId, long version, String key,
+                             String name, String description, boolean descriptionSupplied) {
+        validateKey(key);
+        Optional<String> previous = repository.findIdempotentResult(userId, "UPDATE_SPACE", key);
+        if (previous.isPresent()) return requireSpace(previous.get());
+        Space current = activeSpace(spaceId);
+        requireAdmin(spaceId, userId);
+        String nextName = name == null ? current.name() : required(name, 100, "空间名称");
+        String nextDescription = descriptionSupplied ? optional(description, 1000, "空间描述") : current.description();
+        if (Objects.equals(nextName, current.name()) && Objects.equals(nextDescription, current.description())) {
+            repository.insertIdempotentResult(userId, "UPDATE_SPACE", key, spaceId, now());
+            return current;
+        }
+        Instant now = now();
+        if (!repository.updateSpace(spaceId, version, nextName, nextDescription, now)) throw versionConflict("空间");
+        spaceChange(spaceId,userId,"SPACE_UPDATED",Map.of("name",current.name()),Map.of("name",nextName));
+        String event = id();
+        notifyMembers(spaceId, userId, event, "SPACE", spaceId,
+                Map.of("type", "SPACE_UPDATED", "spaceName", nextName, "operatorId", userId));
+        repository.insertIdempotentResult(userId, "UPDATE_SPACE", key, spaceId, now);
+        return requireSpace(spaceId);
+    }
+
+    @Transactional
+    public void dissolveSpace(String userId, String spaceId, long version, boolean confirmed) {
+        if (!confirmed) throw bad("SPACE-CONFIRM-REQUIRED", "必须确认解散影响");
+        activeSpace(spaceId);
+        requireAdmin(spaceId, userId);
+        Instant now = now();
+        if (!repository.dissolveSpace(spaceId, version, now)) throw versionConflict("空间");
+        spaceChange(spaceId,userId,"DISSOLVED",Map.of("status","ACTIVE"),Map.of("status","DISSOLVED"));
+        repository.cancelPendingInvitations(spaceId, now);
+        repository.deleteNotificationsForSpace(spaceId);
+        repository.deleteTasksForSpace(spaceId);
+        repository.endAllMembers(spaceId, now);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SpaceMember> listMembers(String userId, String spaceId) {
+        activeSpace(spaceId);
+        requireMember(spaceId, userId);
+        return repository.findActiveMembers(spaceId);
+    }
+
+    @Transactional
+    public void removeMember(String userId, String spaceId, String memberId, boolean confirmed) {
+        if (!confirmed) throw bad("SPACE-CONFIRM-REQUIRED", "移除成员前必须确认");
+        activeSpace(spaceId);
+        requireAdmin(spaceId, userId);
+        SpaceMember target = requireMember(spaceId, memberId);
+        if (target.role() == SpaceRole.SPACE_ADMIN) throw conflict("SPACE-ADMIN-IMMUTABLE", "不能移除空间创建者");
+        if (!repository.endMember(spaceId, memberId, now())) throw conflict("SPACE-MEMBER-CHANGED", "成员状态已变化");
+        spaceChange(spaceId,userId,"MEMBER_REMOVED",Map.of("memberId",memberId),null);
+    }
+
+    @Transactional
+    public SpaceInvitation invite(String userId, String spaceId, String key, String account, String message) {
+        validateKey(key);
+        activeSpace(spaceId);
+        requireAdmin(spaceId, userId);
+        Optional<String> previous = repository.findIdempotentResult(userId, "INVITE_MEMBER", key);
+        if (previous.isPresent()) return requireInvitation(previous.get());
+        String username = required(account, 32, "受邀账号").toLowerCase(Locale.ROOT);
+        String inviteeId = repository.findAccountId(username)
+                .orElseThrow(() -> bad("SPACE-INVITEE-NOT-FOUND", "受邀账号不存在"));
+        if (repository.findActiveMember(spaceId, inviteeId).isPresent()) throw conflict("SPACE-ALREADY-MEMBER", "该用户已在空间中");
+        Optional<SpaceInvitation> pending = repository.findPendingInvitation(spaceId, inviteeId);
+        if (pending.isPresent()) {
+            repository.insertIdempotentResult(userId, "INVITE_MEMBER", key, pending.get().id(), now());
+            return pending.get();
+        }
+        Instant now = now();
+        SpaceInvitation invitation = new SpaceInvitation(id(), spaceId, requireSpace(spaceId).name(), userId,
+                inviteeId, username, optional(message, 200, "邀请说明"), InvitationStatus.PENDING, null, now);
+        repository.insertInvitation(invitation);
+        repository.insertIdempotentResult(userId, "INVITE_MEMBER", key, invitation.id(), now);
+        notifyOne(inviteeId, id(), "INVITATION", invitation.id(),
+                Map.of("type", "SPACE_INVITATION", "spaceId", spaceId, "spaceName", invitation.spaceName()));
+        return invitation;
+    }
+
+    @Transactional(readOnly = true)
+    public List<SpaceInvitation> listInvitations(String userId) { return repository.findPendingInvitationsForUser(userId); }
+
+    @Transactional
+    public SpaceInvitation respondInvitation(String userId, String invitationId, boolean accept) {
+        SpaceInvitation invitation = requireInvitation(invitationId);
+        if (!invitation.inviteeId().equals(userId)) throw forbidden();
+        activeSpace(invitation.spaceId());
+        Instant now = now();
+        String status = accept ? "ACCEPTED" : "REJECTED";
+        if (!repository.respondInvitation(invitationId, userId, status, now)) throw conflict("SPACE-INVITATION-CHANGED", "邀请已被处理");
+        if (accept) {
+            try {
+                repository.activateMember(new SpaceMember(id(), invitation.spaceId(), userId, invitation.inviteeUsername(),
+                        SpaceRole.MEMBER, now, null));
+            } catch (DataIntegrityViolationException exception) {
+                throw conflict("SPACE-ALREADY-MEMBER", "该用户已在空间中");
+            }
+            spaceChange(invitation.spaceId(),userId,"MEMBER_JOINED",null,Map.of("memberId",userId));
+        }
+        return requireInvitation(invitationId);
+    }
+
+    @Transactional
+    public TaskDetails createSharedTask(String userId, String key, String spaceId, String title,
+                                        String requirement, Instant dueAt, ExecutionMode mode, List<String> executorIds) {
+        validateKey(key);
+        activeSpace(spaceId);
+        requireAdmin(spaceId, userId);
+        Optional<String> previous = repository.findIdempotentResult(userId, "CREATE_SHARED_TASK", key);
+        if (previous.isPresent()) return details(requireTask(previous.get()));
+        validateTaskFields(title, requirement, dueAt);
+        List<String> executors = validateExecutors(spaceId, mode, executorIds);
+        Instant now = now();
+        SharedTask task = new SharedTask(id(), userId, spaceId, title.trim(), optional(requirement, 2000, "事项要求"),
+                dueAt, mode, ExecutionStatus.NOT_STARTED, 0, now, now);
+        repository.insertTask(task);
+        for (String executor : executors) repository.insertExecutor(new TaskExecutor(task.id(), executor,
+                repository.findUsername(executor).orElse(""), ExecutionStatus.NOT_STARTED, null, null, 0));
+        change(task.id(), userId, "CREATED", null, Map.of("title", task.title(), "executors", executors));
+        repository.insertIdempotentResult(userId, "CREATE_SHARED_TASK", key, task.id(), now);
+        String event = id();
+        for (String executor : executors) if (!executor.equals(userId)) notifyOne(executor, event, "TASK", task.id(),
+                Map.of("type", "TASK_ASSIGNED", "taskId", task.id(), "title", task.title()));
+        return details(task);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TaskDetails> listTasks(String userId, String spaceId) {
+        activeSpace(spaceId); requireMember(spaceId, userId);
+        return repository.findTasksForSpace(spaceId).stream().map(this::details).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public TaskDetails getTask(String userId, String taskId) {
+        SharedTask task = requireTask(taskId); activeSpace(task.spaceId()); requireMember(task.spaceId(), userId);
+        return details(task);
+    }
+
+    @Transactional
+    public TaskDetails updateTask(String userId, String taskId, long version, String key,
+                                  String title, String requirement, boolean requirementSupplied,
+                                  Instant dueAt, boolean dueAtSupplied) {
+        validateKey(key);
+        Optional<String> previous = repository.findIdempotentResult(userId, "UPDATE_SHARED_TASK", key);
+        if (previous.isPresent()) return details(requireTask(previous.get()));
+        SharedTask current = requireTask(taskId); activeSpace(current.spaceId()); requireAdmin(current.spaceId(), userId);
+        String nextTitle = title == null ? current.title() : required(title, 100, "事项标题");
+        String nextRequirement = requirementSupplied ? optional(requirement, 2000, "事项要求") : current.requirement();
+        Instant nextDue = dueAtSupplied ? dueAt : current.dueAt();
+        validateTaskFields(nextTitle, nextRequirement, nextDue);
+        if (Objects.equals(nextTitle,current.title()) && Objects.equals(nextRequirement,current.requirement()) && Objects.equals(nextDue,current.dueAt())) {
+            repository.insertIdempotentResult(userId, "UPDATE_SHARED_TASK", key, taskId, now());
+            return details(current);
+        }
+        if (!repository.updateTask(taskId, version, nextTitle, nextRequirement, nextDue, current.overallStatus(), now())) throw versionConflict("事项");
+        change(taskId,userId,"CONTENT_UPDATED",Map.of("title",current.title()),Map.of("title",nextTitle));
+        notifyMembers(current.spaceId(),userId,id(),"TASK",taskId,Map.of("type","TASK_UPDATED","taskId",taskId,"title",nextTitle));
+        repository.insertIdempotentResult(userId, "UPDATE_SHARED_TASK", key, taskId, now());
+        return details(requireTask(taskId));
+    }
+
+    @Transactional
+    public void deleteTask(String userId, String taskId, long version, boolean confirmed) {
+        if (!confirmed) throw bad("TASK-CONFIRM-REQUIRED", "删除事项前必须确认");
+        SharedTask task=requireTask(taskId); activeSpace(task.spaceId()); requireAdmin(task.spaceId(),userId);
+        if(!repository.deleteTask(taskId,version)) throw versionConflict("事项");
+    }
+
+    @Transactional
+    public TaskDetails replaceExecutors(String userId,String taskId,long version,List<String> executorIds,String reason){
+        SharedTask task=requireTask(taskId);activeSpace(task.spaceId());requireAdmin(task.spaceId(),userId);
+        required(reason,300,"调整说明");
+        List<String> next=validateExecutors(task.spaceId(),task.executionMode(),executorIds);
+        List<TaskExecutor> before=repository.findExecutors(taskId);
+        Map<String,TaskExecutor> old=new HashMap<>();before.forEach(e->old.put(e.userId(),e));
+        for(TaskExecutor executor:before) if(!next.contains(executor.userId())) repository.archiveAndDeleteExecutor(taskId,executor.userId(),userId,now());
+        for(String executor:next) if(!old.containsKey(executor)) repository.insertExecutor(new TaskExecutor(taskId,executor,repository.findUsername(executor).orElse(""),ExecutionStatus.NOT_STARTED,null,null,0));
+        ExecutionStatus overall=calculateOverall(repository.findExecutors(taskId),task.executionMode());
+        if(!repository.updateTaskStatus(taskId,version,overall,now())) throw versionConflict("事项");
+        change(taskId,userId,"EXECUTORS_REPLACED",Map.of("executors",old.keySet()),Map.of("executors",next,"reason",reason));
+        notifyMembers(task.spaceId(),userId,id(),"TASK",taskId,Map.of("type","TASK_EXECUTORS_CHANGED","taskId",taskId));
+        return details(requireTask(taskId));
+    }
+
+    @Transactional
+    public TaskDetails updateOwnExecutionStatus(String userId,String taskId,long taskVersion,ExecutionStatus status){
+        SharedTask task=requireTask(taskId);activeSpace(task.spaceId());requireMember(task.spaceId(),userId);
+        TaskExecutor executor=repository.findExecutor(taskId,userId).orElseThrow(()->forbidden("当前用户不在执行名单中"));
+        Instant now=now(); Instant started=executor.startedAt(); Instant completed=null;
+        if(status==ExecutionStatus.IN_PROGRESS && started==null) started=now;
+        if(status==ExecutionStatus.COMPLETED){if(started==null)started=now;completed=now;}
+        if(!repository.updateExecutorStatus(taskId,userId,executor.version(),status,started,completed)) throw versionConflict("执行状态");
+        ExecutionStatus overall=calculateOverall(repository.findExecutors(taskId),task.executionMode());
+        if(!repository.updateTaskStatus(taskId,taskVersion,overall,now)) throw versionConflict("事项");
+        change(taskId,userId,"EXECUTION_STATUS",Map.of("status",executor.status()),Map.of("status",status));
+        return details(requireTask(taskId));
+    }
+
+    @Transactional
+    public TaskComment addComment(String userId,String taskId,String content){
+        SharedTask task=requireTask(taskId);activeSpace(task.spaceId());requireMember(task.spaceId(),userId);
+        TaskComment comment=new TaskComment(id(),taskId,userId,repository.findUsername(userId).orElse(""),required(content,2000,"评论"),now());
+        repository.insertComment(comment);return comment;
+    }
+
+    @Transactional(readOnly=true) public List<TaskComment> listComments(String userId,String taskId){SharedTask t=requireTask(taskId);activeSpace(t.spaceId());requireMember(t.spaceId(),userId);return repository.findComments(taskId);}
+    @Transactional(readOnly=true) public List<TaskChangeRecord> listChanges(String userId,String taskId){SharedTask t=requireTask(taskId);activeSpace(t.spaceId());requireMember(t.spaceId(),userId);return repository.findChanges(taskId);}
+    @Transactional(readOnly=true) public List<SpaceChangeRecord> listSpaceChanges(String userId,String spaceId){activeSpace(spaceId);requireMember(spaceId,userId);return repository.findSpaceChanges(spaceId);}
+
+    @Transactional(readOnly=true)
+    public NotificationPage listNotifications(String userId,int page,int size){
+        int safePage=Math.max(1,page);int safeSize=Math.max(1,Math.min(100,size));
+        List<Notification> visible=repository.findNotifications(userId,1000,0).stream().filter(n->canOpenNotification(userId,n)).toList();
+        int from=Math.min((safePage-1)*safeSize,visible.size());int to=Math.min(from+safeSize,visible.size());
+        long unread=visible.stream().filter(n->"UNREAD".equals(n.state())).count();
+        return new NotificationPage(visible.subList(from,to),safePage,safeSize,visible.size(),unread);
+    }
+
+    @Transactional
+    public Notification readNotification(String userId,String notificationId){
+        Notification notification=repository.findNotifications(userId,1000,0).stream().filter(n->n.id().equals(notificationId)).findFirst().orElseThrow(()->notFound("NOTIFICATION-NOT-FOUND","通知不存在"));
+        if("SPACE".equals(notification.targetType())) requireMember(notification.targetId(),userId);
+        if("TASK".equals(notification.targetType())){SharedTask task=requireTask(notification.targetId());requireMember(task.spaceId(),userId);}
+        repository.markNotificationRead(notificationId,userId,now());
+        return repository.findNotifications(userId,1000,0).stream().filter(n->n.id().equals(notificationId)).findFirst().orElse(notification);
+    }
+
+    private TaskDetails details(SharedTask task){return new TaskDetails(task,repository.findExecutors(task.id()),deadlineState(task));}
+    private String deadlineState(SharedTask task){if(task.dueAt()==null||task.overallStatus()==ExecutionStatus.COMPLETED)return "NONE";Instant current=now();if(task.dueAt().isBefore(current))return "OVERDUE";if(!task.dueAt().isAfter(current.plusSeconds(86400)))return "DUE_SOON";return "NORMAL";}
+    private boolean canOpenNotification(String userId,Notification notification){
+        if("SPACE".equals(notification.targetType()))return repository.findActiveMember(notification.targetId(),userId).isPresent();
+        if("TASK".equals(notification.targetType()))return repository.findTask(notification.targetId()).flatMap(t->repository.findActiveMember(t.spaceId(),userId)).isPresent();
+        return true;
+    }
+    private List<String> validateExecutors(String spaceId,ExecutionMode mode,List<String> ids){
+        if(mode==null)throw bad("TASK-MODE-REQUIRED","必须选择执行方式");
+        List<String> values=ids==null?List.of():ids.stream().filter(Objects::nonNull).distinct().toList();
+        if((mode==ExecutionMode.SINGLE&&values.size()!=1)||(mode==ExecutionMode.MULTI&&values.size()<2))throw bad("TASK-EXECUTOR-COUNT","执行人数不符合执行方式");
+        Set<String> members=new HashSet<>(repository.findActiveMembers(spaceId).stream().map(SpaceMember::userId).toList());
+        if(!members.containsAll(values))throw bad("SPACE-MEMBER-INVALID","执行人员必须是当前空间成员");
+        return values;
+    }
+    private ExecutionStatus calculateOverall(List<TaskExecutor> executors,ExecutionMode mode){
+        if(executors.isEmpty())return ExecutionStatus.NOT_STARTED;
+        if(mode==ExecutionMode.SINGLE)return executors.get(0).status();
+        if(executors.stream().allMatch(e->e.status()==ExecutionStatus.COMPLETED))return ExecutionStatus.COMPLETED;
+        if(executors.stream().anyMatch(e->e.status()!=ExecutionStatus.NOT_STARTED))return ExecutionStatus.IN_PROGRESS;
+        return ExecutionStatus.NOT_STARTED;
+    }
+    private void validateTaskFields(String title,String requirement,Instant dueAt){required(title,100,"事项标题");optional(requirement,2000,"事项要求");if(dueAt!=null&&dueAt.isBefore(now()))throw bad("TASK-DUE-IN-PAST","截止时间不能早于当前时间");}
+    private void change(String taskId,String userId,String type,Object before,Object after){repository.insertChange(new TaskChangeRecord(id(),taskId,userId,repository.findUsername(userId).orElse(""),type,json(before),json(after),now()));}
+    private void spaceChange(String spaceId,String userId,String type,Object before,Object after){repository.insertSpaceChange(new SpaceChangeRecord(id(),spaceId,userId,repository.findUsername(userId).orElse(""),type,json(before),json(after),now()));}
+    private void notifyMembers(String spaceId,String excluded,String event,String targetType,String targetId,Object payload){for(SpaceMember m:repository.findActiveMembers(spaceId))if(!m.userId().equals(excluded))notifyOne(m.userId(),event,targetType,targetId,payload);}
+    private void notifyOne(String recipient,String event,String targetType,String targetId,Object payload){repository.insertNotification(new Notification(id(),recipient,event,"UNREAD",null,targetType,targetId,json(payload),now()));}
+    private String json(Object value){if(value==null)return null;try{return objectMapper.writeValueAsString(value);}catch(JsonProcessingException e){throw new IllegalStateException(e);}}
+    private Space activeSpace(String id){Space s=requireSpace(id);if(s.status()!=SpaceStatus.ACTIVE)throw conflict("SPACE-NOT-ACTIVE","共享空间已不可用");return s;}
+    private Space requireSpace(String id){return repository.findSpace(id).orElseThrow(()->notFound("SPACE-NOT-FOUND","共享空间不存在"));}
+    private SharedTask requireTask(String id){return repository.findTask(id).orElseThrow(()->notFound("TASK-NOT-FOUND","共享事项不存在"));}
+    private SpaceInvitation requireInvitation(String id){return repository.findInvitation(id).orElseThrow(()->notFound("SPACE-INVITATION-NOT-FOUND","邀请不存在"));}
+    private SpaceMember requireMember(String spaceId,String userId){return repository.findActiveMember(spaceId,userId).orElseThrow(this::forbidden);}
+    private SpaceMember requireAdmin(String spaceId,String userId){SpaceMember m=requireMember(spaceId,userId);if(m.role()!=SpaceRole.SPACE_ADMIN)throw forbidden();return m;}
+    private String required(String value,int max,String label){if(value==null||value.trim().isEmpty())throw bad("VAL-400",label+"不能为空");String clean=value.trim();if(clean.length()>max)throw bad("VAL-400",label+"不能超过 "+max+" 个字符");return clean;}
+    private String optional(String value,int max,String label){if(value==null)return null;String clean=value.trim();if(clean.length()>max)throw bad("VAL-400",label+"不能超过 "+max+" 个字符");return clean.isEmpty()?null:clean;}
+    private void validateKey(String key){try{UUID.fromString(key);}catch(Exception e){throw bad("IDEMPOTENCY-KEY-INVALID","Idempotency-Key 必须是 UUID");}}
+    private Instant now(){return Instant.now(clock);}
+    private static String id(){return UUID.randomUUID().toString();}
+    private CollaborationException forbidden(){return forbidden("没有执行此操作的权限");}
+    private CollaborationException forbidden(String message){return new CollaborationException("AUTH-403",HttpStatus.FORBIDDEN,message);}
+    private static CollaborationException bad(String code,String message){return new CollaborationException(code,HttpStatus.BAD_REQUEST,message);}
+    private static CollaborationException conflict(String code,String message){return new CollaborationException(code,HttpStatus.CONFLICT,message);}
+    private static CollaborationException notFound(String code,String message){return new CollaborationException(code,HttpStatus.NOT_FOUND,message);}
+    private static CollaborationException versionConflict(String object){return conflict("VERSION-CONFLICT",object+"已被其他操作更新，请刷新后重试");}
+
+    public record SpaceDetails(Space space,List<SpaceMember> members){}
+    public record TaskDetails(SharedTask task,List<TaskExecutor> executors,String deadlineDisplayState){}
+    public record NotificationPage(List<Notification> items,int page,int size,long total,long unreadCount){}
+}

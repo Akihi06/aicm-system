@@ -48,6 +48,22 @@ h2 { margin: 0 0 18px; font-size: 24px; }
 .auth-card input:focus { outline: 3px solid rgb(37 99 168 / 14%); border-color: #2563a8; }
 .auth-card .primary-button { margin-top: 4px; color: white; background: #1f5f9f; }
 
+.collaboration-shell { display: grid; gap: 1.5rem; }
+.hero.compact { min-height: auto; }
+.inline-form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.stack-form { display: grid; gap: .8rem; max-width: 48rem; }
+.stack-form label { display: grid; gap: .3rem; }
+.stack-form textarea { min-height: 6rem; }
+.chip-list { display: flex; flex-wrap: wrap; gap: .5rem; }
+.task-button { text-align: left; cursor: pointer; }
+.task-button span { display: block; margin-top: .5rem; }
+.notification-button { width: 100%; text-align: left; background: transparent; color: var(--ink); border-color: var(--line); }
+.notification-button.unread { font-weight: 700; border-color: var(--accent); }
+.deadline { width: fit-content; padding: .15rem .45rem; border-radius: 999px; font-size: .78rem; }
+.deadline.overdue { color: #8b1e1e; background: #fee2e2; }
+.deadline.due-soon { color: #7a4b00; background: #fef3c7; }
+.danger { border-color: #b42318; color: #b42318; }
+
 @media (max-width: 860px) {
   .module-grid { grid-template-columns: repeat(2, 1fr); }
 }

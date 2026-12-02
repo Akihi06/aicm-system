@@ -7,6 +7,7 @@ import com.aicm.account.application.CredentialVerificationException;
 import com.aicm.account.application.PasswordPolicyException;
 import com.aicm.account.application.RecoveryFailedException;
 import com.aicm.shared.trace.TraceContext;
+import com.aicm.space.application.CollaborationException;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,13 @@ public class GlobalExceptionHandler {
     ResponseEntity<ApiErrorResponse> handleCredentialConflict(CredentialUpdateConflictException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(
                 new ApiErrorResponse("ACC-409", exception.getMessage(), TraceContext.current(), List.of())
+        );
+    }
+
+    @ExceptionHandler(CollaborationException.class)
+    ResponseEntity<ApiErrorResponse> handleCollaboration(CollaborationException exception) {
+        return ResponseEntity.status(exception.status()).body(
+                new ApiErrorResponse(exception.code(), exception.getMessage(), TraceContext.current(), List.of())
         );
     }
 
