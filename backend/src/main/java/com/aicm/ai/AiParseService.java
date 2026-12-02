@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.ollama.OllamaChatModel;
-import org.springframework.ai.ollama.api.OllamaChatOptions;
+import org.springframework.ai.ollama.api.OllamaOptions;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.stereotype.Service;
 
@@ -44,7 +44,7 @@ public class AiParseService {
                 %s
                 """.formatted(rawContent);
 
-        OllamaChatOptions options = OllamaChatOptions.builder()
+        OllamaOptions options = OllamaOptions.builder()
                 .format(converter.getJsonSchema())
                 .build();
 
