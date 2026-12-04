@@ -34,9 +34,11 @@ public interface CollaborationRepository {
 
     Optional<String> findAccountId(String normalizedUsername);
     Optional<String> findUsername(String userId);
+    boolean isSystemAdmin(String userId);
     void insertInvitation(SpaceInvitation invitation);
     Optional<SpaceInvitation> findInvitation(String id);
     Optional<SpaceInvitation> findPendingInvitation(String spaceId, String inviteeId);
+    boolean hasActivePlatformRestriction(String spaceId, String userId);
     List<SpaceInvitation> findPendingInvitationsForUser(String userId);
     boolean respondInvitation(String id, String inviteeId, String status, Instant respondedAt);
     void cancelPendingInvitations(String spaceId, Instant respondedAt);

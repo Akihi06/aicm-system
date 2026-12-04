@@ -1,0 +1,20 @@
+CREATE TABLE private_tasks (
+    task_id CHAR(36) NOT NULL,
+    owner_id CHAR(36) NOT NULL,
+    title VARCHAR(100) NOT NULL,
+    requirement_text VARCHAR(2000) NULL,
+    due_at TIMESTAMP(3) NULL,
+    progress_percent TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    task_status VARCHAR(20) NOT NULL DEFAULT 'NOT_STARTED',
+    source_type VARCHAR(20) NOT NULL DEFAULT 'MANUAL',
+    version BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP(3) NOT NULL,
+    updated_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (task_id),
+    KEY idx_private_tasks_owner_due (owner_id, due_at),
+    KEY idx_private_tasks_owner_status (owner_id, task_status),
+    CONSTRAINT fk_private_tasks_owner FOREIGN KEY (owner_id) REFERENCES accounts(account_id),
+    CONSTRAINT chk_private_tasks_progress CHECK (progress_percent BETWEEN 0 AND 100),
+    CONSTRAINT chk_private_tasks_status CHECK (task_status IN ('NOT_STARTED', 'IN_PROGRESS', 'COMPLETED')),
+    CONSTRAINT chk_private_tasks_source CHECK (source_type IN ('MANUAL', 'AI_CONFIRMED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
