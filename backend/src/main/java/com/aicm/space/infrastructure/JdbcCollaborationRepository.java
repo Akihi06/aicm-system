@@ -37,7 +37,7 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
                 ts(at),ts(at),id,version)==1;
     }
     @Override public void deleteNotificationsForSpace(String spaceId) {
-        jdbc.update("DELETE FROM change_notifications WHERE (notification_target_type='SPACE' AND notification_target_id=?) OR (notification_target_type='TASK' AND notification_target_id IN (SELECT task_id FROM shared_tasks WHERE space_id=?)) OR (notification_target_type='INVITATION' AND notification_target_id IN (SELECT invitation_id FROM space_invitations WHERE space_id=?))",spaceId,spaceId,spaceId);
+        jdbc.update("DELETE FROM change_notifications WHERE (target_type='SPACE' AND target_id=?) OR (target_type='TASK' AND target_id IN (SELECT task_id FROM shared_tasks WHERE space_id=?)) OR (target_type='INVITATION' AND target_id IN (SELECT invitation_id FROM space_invitations WHERE space_id=?))",spaceId,spaceId,spaceId);
     }
     @Override public void deleteTasksForSpace(String spaceId) { jdbc.update("DELETE FROM shared_tasks WHERE space_id=?",spaceId); }
 
@@ -64,6 +64,7 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
 
     @Override public Optional<String> findAccountId(String username) { return scalar("SELECT account_id FROM accounts WHERE username=? AND status='ACTIVE'",username); }
     @Override public Optional<String> findUsername(String userId) { return scalar("SELECT username FROM accounts WHERE account_id=?",userId); }
+    @Override public boolean isSystemAdmin(String userId) { Long count=jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE account_id=? AND platform_role='SYSTEM_ADMIN'",Long.class,userId);return count!=null&&count>0; }
     @Override public void insertInvitation(SpaceInvitation i) {
         jdbc.update("INSERT INTO space_invitations(invitation_id,space_id,inviter_id,invitee_id,message,status,responded_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 i.id(),i.spaceId(),i.inviterId(),i.inviteeId(),i.message(),i.status().name(),ts(i.respondedAt()),ts(i.createdAt()));
@@ -73,6 +74,10 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     }
     @Override public Optional<SpaceInvitation> findPendingInvitation(String spaceId,String inviteeId) {
         return one("SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id WHERE i.space_id=? AND i.invitee_id=? AND i.status='PENDING'",this::invitation,spaceId,inviteeId);
+    }
+    @Override public boolean hasActivePlatformRestriction(String spaceId,String userId) {
+        Long count=jdbc.queryForObject("SELECT COUNT(*) FROM member_platform_restrictions WHERE space_id=? AND user_id=? AND active=TRUE",Long.class,spaceId,userId);
+        return count!=null&&count>0;
     }
     @Override public List<SpaceInvitation> findPendingInvitationsForUser(String userId) {
         return jdbc.query("SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id WHERE i.invitee_id=? AND i.status='PENDING' AND s.status='ACTIVE' ORDER BY i.created_at DESC",this::invitation,userId);
@@ -86,8 +91,8 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
         jdbc.update("INSERT INTO shared_tasks(task_id,creator_id,space_id,title,requirement_text,due_at,execution_mode,overall_status,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 t.id(),t.creatorId(),t.spaceId(),t.title(),t.requirement(),ts(t.dueAt()),t.executionMode().name(),t.overallStatus().name(),t.version(),ts(t.createdAt()),ts(t.updatedAt()));
     }
-    @Override public Optional<SharedTask> findTask(String id) { return one("SELECT * FROM shared_tasks WHERE task_id=?",this::task,id); }
-    @Override public List<SharedTask> findTasksForSpace(String spaceId) { return jdbc.query("SELECT * FROM shared_tasks WHERE space_id=? ORDER BY due_at IS NULL,due_at,created_at",this::task,spaceId); }
+    @Override public Optional<SharedTask> findTask(String id) { return one("SELECT * FROM shared_tasks WHERE task_id=? AND moderation_status='VISIBLE'",this::task,id); }
+    @Override public List<SharedTask> findTasksForSpace(String spaceId) { return jdbc.query("SELECT * FROM shared_tasks WHERE space_id=? AND moderation_status='VISIBLE' ORDER BY due_at IS NULL,due_at,created_at",this::task,spaceId); }
     @Override public boolean updateTask(String id,long version,String title,String requirement,Instant dueAt,ExecutionStatus status,Instant at) {
         return jdbc.update("UPDATE shared_tasks SET title=?,requirement_text=?,due_at=?,overall_status=?,version=version+1,updated_at=? WHERE task_id=? AND version=?",
                 title,requirement,ts(dueAt),status.name(),ts(at),id,version)==1;
@@ -109,11 +114,11 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     }
 
     @Override public void insertComment(TaskComment c) { jdbc.update("INSERT INTO task_comments(comment_id,task_id,author_id,content,created_at) VALUES(?,?,?,?,?)",c.id(),c.taskId(),c.authorId(),c.content(),ts(c.createdAt())); }
-    @Override public List<TaskComment> findComments(String taskId) { return jdbc.query("SELECT c.*,a.username author_username FROM task_comments c JOIN accounts a ON a.account_id=c.author_id WHERE c.task_id=? ORDER BY c.created_at,c.comment_id",this::comment,taskId); }
+    @Override public List<TaskComment> findComments(String taskId) { return jdbc.query("SELECT c.*,a.username author_username FROM task_comments c JOIN accounts a ON a.account_id=c.author_id WHERE c.task_id=? AND c.moderation_status='VISIBLE' ORDER BY c.created_at,c.comment_id",this::comment,taskId); }
     @Override public void insertChange(TaskChangeRecord c) { jdbc.update("INSERT INTO task_change_records(change_id,task_id,operator_id,change_type,before_json,after_json,created_at) VALUES(?,?,?,?,?,?,?)",c.id(),c.taskId(),c.operatorId(),c.changeType(),c.beforeJson(),c.afterJson(),ts(c.createdAt())); }
     @Override public List<TaskChangeRecord> findChanges(String taskId) { return jdbc.query("SELECT c.*,a.username operator_username FROM task_change_records c JOIN accounts a ON a.account_id=c.operator_id WHERE c.task_id=? ORDER BY c.created_at,c.change_id",this::change,taskId); }
 
-    @Override public void insertNotification(Notification n) { jdbc.update("INSERT INTO change_notifications(notification_id,recipient_id,event_id,notification_state,read_at,notification_target_type,notification_target_id,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)",n.id(),n.recipientId(),n.eventId(),n.state(),ts(n.readAt()),n.targetType(),n.targetId(),n.payloadJson(),ts(n.createdAt())); }
+    @Override public void insertNotification(Notification n) { jdbc.update("INSERT INTO change_notifications(notification_id,recipient_id,event_id,notification_state,read_at,target_type,target_id,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)",n.id(),n.recipientId(),n.eventId(),n.state(),ts(n.readAt()),n.targetType(),n.targetId(),n.payloadJson(),ts(n.createdAt())); }
     @Override public List<Notification> findNotifications(String recipientId,int limit,int offset) { return jdbc.query("SELECT * FROM change_notifications WHERE recipient_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",this::notification,recipientId,limit,offset); }
     @Override public long countNotifications(String recipientId) { return jdbc.queryForObject("SELECT COUNT(*) FROM change_notifications WHERE recipient_id=?",Long.class,recipientId); }
     @Override public long countUnreadNotifications(String recipientId) { return jdbc.queryForObject("SELECT COUNT(*) FROM change_notifications WHERE recipient_id=? AND notification_state='UNREAD'",Long.class,recipientId); }
@@ -130,7 +135,7 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     private TaskExecutor executor(ResultSet r,int n)throws SQLException { return new TaskExecutor(r.getString("task_id"),r.getString("user_id"),r.getString("username"),ExecutionStatus.valueOf(r.getString("execution_status")),instant(r,"started_at"),instant(r,"completed_at"),r.getLong("version")); }
     private TaskComment comment(ResultSet r,int n)throws SQLException { return new TaskComment(r.getString("comment_id"),r.getString("task_id"),r.getString("author_id"),r.getString("author_username"),r.getString("content"),instant(r,"created_at")); }
     private TaskChangeRecord change(ResultSet r,int n)throws SQLException { return new TaskChangeRecord(r.getString("change_id"),r.getString("task_id"),r.getString("operator_id"),r.getString("operator_username"),r.getString("change_type"),r.getString("before_json"),r.getString("after_json"),instant(r,"created_at")); }
-    private Notification notification(ResultSet r,int n)throws SQLException { return new Notification(r.getString("notification_id"),r.getString("recipient_id"),r.getString("event_id"),r.getString("notification_state"),instant(r,"read_at"),r.getString("notification_target_type"),r.getString("notification_target_id"),r.getString("payload_json"),instant(r,"created_at")); }
+    private Notification notification(ResultSet r,int n)throws SQLException { return new Notification(r.getString("notification_id"),r.getString("recipient_id"),r.getString("event_id"),r.getString("notification_state"),instant(r,"read_at"),r.getString("target_type"),r.getString("target_id"),r.getString("payload_json"),instant(r,"created_at")); }
     private <T> Optional<T> one(String sql,org.springframework.jdbc.core.RowMapper<T> mapper,Object...args){try{return Optional.ofNullable(jdbc.queryForObject(sql,mapper,args));}catch(EmptyResultDataAccessException e){return Optional.empty();}}
     private Optional<String> scalar(String sql,Object...args){try{return Optional.ofNullable(jdbc.queryForObject(sql,String.class,args));}catch(EmptyResultDataAccessException e){return Optional.empty();}}
     private static Timestamp ts(Instant value){return value==null?null:Timestamp.from(value);}

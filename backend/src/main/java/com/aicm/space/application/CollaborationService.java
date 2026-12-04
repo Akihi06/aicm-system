@@ -33,6 +33,7 @@ public class CollaborationService {
 
     @Transactional
     public Space createSpace(String userId, String key, String name, String description) {
+        requireBusinessUser(userId);
         validateKey(key);
         Optional<String> previous = repository.findIdempotentResult(userId, "CREATE_SPACE", key);
         if (previous.isPresent()) return requireSpace(previous.get());
@@ -49,7 +50,7 @@ public class CollaborationService {
     }
 
     @Transactional(readOnly = true)
-    public List<Space> listSpaces(String userId) { return repository.findSpacesForUser(userId); }
+    public List<Space> listSpaces(String userId) { requireBusinessUser(userId); return repository.findSpacesForUser(userId); }
 
     @Transactional(readOnly = true)
     public SpaceDetails getSpace(String userId, String spaceId) {
@@ -124,6 +125,8 @@ public class CollaborationService {
         String username = required(account, 32, "受邀账号").toLowerCase(Locale.ROOT);
         String inviteeId = repository.findAccountId(username)
                 .orElseThrow(() -> bad("SPACE-INVITEE-NOT-FOUND", "受邀账号不存在"));
+        if (repository.isSystemAdmin(inviteeId)) throw forbidden();
+        if (repository.hasActivePlatformRestriction(spaceId, inviteeId)) throw forbidden();
         if (repository.findActiveMember(spaceId, inviteeId).isPresent()) throw conflict("SPACE-ALREADY-MEMBER", "该用户已在空间中");
         Optional<SpaceInvitation> pending = repository.findPendingInvitation(spaceId, inviteeId);
         if (pending.isPresent()) {
@@ -148,6 +151,7 @@ public class CollaborationService {
         SpaceInvitation invitation = requireInvitation(invitationId);
         if (!invitation.inviteeId().equals(userId)) throw forbidden();
         activeSpace(invitation.spaceId());
+        if (accept && repository.hasActivePlatformRestriction(invitation.spaceId(), userId)) throw forbidden();
         Instant now = now();
         String status = accept ? "ACCEPTED" : "REJECTED";
         if (!repository.respondInvitation(invitationId, userId, status, now)) throw conflict("SPACE-INVITATION-CHANGED", "邀请已被处理");
@@ -320,8 +324,9 @@ public class CollaborationService {
     private Space requireSpace(String id){return repository.findSpace(id).orElseThrow(()->notFound("SPACE-NOT-FOUND","共享空间不存在"));}
     private SharedTask requireTask(String id){return repository.findTask(id).orElseThrow(()->notFound("TASK-NOT-FOUND","共享事项不存在"));}
     private SpaceInvitation requireInvitation(String id){return repository.findInvitation(id).orElseThrow(()->notFound("SPACE-INVITATION-NOT-FOUND","邀请不存在"));}
-    private SpaceMember requireMember(String spaceId,String userId){return repository.findActiveMember(spaceId,userId).orElseThrow(this::forbidden);}
+    private SpaceMember requireMember(String spaceId,String userId){requireBusinessUser(userId);return repository.findActiveMember(spaceId,userId).orElseThrow(this::forbidden);}
     private SpaceMember requireAdmin(String spaceId,String userId){SpaceMember m=requireMember(spaceId,userId);if(m.role()!=SpaceRole.SPACE_ADMIN)throw forbidden();return m;}
+    private void requireBusinessUser(String userId){if(repository.isSystemAdmin(userId))throw forbidden();}
     private String required(String value,int max,String label){if(value==null||value.trim().isEmpty())throw bad("VAL-400",label+"不能为空");String clean=value.trim();if(clean.length()>max)throw bad("VAL-400",label+"不能超过 "+max+" 个字符");return clean;}
     private String optional(String value,int max,String label){if(value==null)return null;String clean=value.trim();if(clean.length()>max)throw bad("VAL-400",label+"不能超过 "+max+" 个字符");return clean.isEmpty()?null:clean;}
     private void validateKey(String key){try{UUID.fromString(key);}catch(Exception e){throw bad("IDEMPOTENCY-KEY-INVALID","Idempotency-Key 必须是 UUID");}}

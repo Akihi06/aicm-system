@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.aicm.account.application.AccountService;
+import com.aicm.account.application.AuthRateLimiter;
 import com.aicm.account.application.RegistrationResult;
 import com.aicm.account.domain.Account;
 import com.aicm.account.domain.AccountStatus;
@@ -28,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class AccountControllerTest {
     @Autowired MockMvc mockMvc;
     @MockitoBean AccountService accountService;
+    @MockitoBean AuthRateLimiter authRateLimiter;
     private Account account;
 
     @BeforeEach

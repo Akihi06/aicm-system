@@ -1,6 +1,9 @@
 package com.aicm.account.api;
 
 import com.aicm.account.application.AccountService;
+import com.aicm.account.application.AuthRateLimiter;
+import com.aicm.account.application.AuthenticationFailedException;
+import com.aicm.account.application.RecoveryFailedException;
 import com.aicm.account.application.RegistrationResult;
 import com.aicm.account.domain.Account;
 import com.aicm.shared.api.ApiResponse;
@@ -30,11 +33,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class AccountController {
 
     private final AccountService accountService;
+    private final AuthRateLimiter rateLimiter;
     private final HttpSessionSecurityContextRepository securityContextRepository =
             new HttpSessionSecurityContextRepository();
 
-    public AccountController(AccountService accountService) {
+    public AccountController(AccountService accountService, AuthRateLimiter rateLimiter) {
         this.accountService = accountService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/accounts")
@@ -51,7 +56,12 @@ public class AccountController {
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ) {
-        Account account = accountService.authenticate(request.username(), request.password());
+        String address=httpRequest.getRemoteAddr();
+        rateLimiter.check("LOGIN",request.username(),address);
+        Account account;
+        try { account=accountService.authenticate(request.username(), request.password()); }
+        catch (AuthenticationFailedException exception) { rateLimiter.failure("LOGIN",request.username(),address); throw exception; }
+        rateLimiter.success("LOGIN",request.username(),address);
         AccountPrincipal principal = new AccountPrincipal(account.id(), account.username(), account.credentialVersion());
         Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
                 principal, null, List.of()
@@ -60,6 +70,8 @@ public class AccountController {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, httpRequest, httpResponse);
+        httpRequest.getSession().setMaxInactiveInterval(30*60);
+        httpRequest.getSession().setAttribute("AUTH_ESTABLISHED_AT",System.currentTimeMillis());
         return ApiResponse.success(AccountView.from(account), TraceContext.current());
     }
 
@@ -94,9 +106,12 @@ public class AccountController {
     }
 
     @PostMapping("/accounts/password-resets")
-    ApiResponse<CredentialChangeResponse> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
-        var result = accountService.resetPassword(request.username(), request.recoveryCode(),
-                request.newPassword(), request.newPasswordConfirmation());
+    ApiResponse<CredentialChangeResponse> resetPassword(@Valid @RequestBody ResetPasswordRequest request,HttpServletRequest httpRequest) {
+        String address=httpRequest.getRemoteAddr();rateLimiter.check("RECOVERY",request.username(),address);
+        com.aicm.account.application.CredentialChangeResult result;
+        try { result=accountService.resetPassword(request.username(), request.recoveryCode(),request.newPassword(), request.newPasswordConfirmation()); }
+        catch (RecoveryFailedException exception) { rateLimiter.failure("RECOVERY",request.username(),address);throw exception; }
+        rateLimiter.success("RECOVERY",request.username(),address);
         return ApiResponse.success(CredentialChangeResponse.from(result), TraceContext.current());
     }
 }
