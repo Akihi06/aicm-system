@@ -1,6 +1,14 @@
 spring:
   application:
     name: aicm-server
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://ollama:11434}
+      chat:
+        options:
+          model: ${OLLAMA_MODEL:qwen3-vl:4b-instruct-q4_K_M}
+          temperature: 0
+          num-predict: 1024
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/aicm?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${DB_USERNAME:aicm}
@@ -43,18 +51,10 @@ management:
       show-details: never
 
 aicm:
+  governance:
+    admin-username: ${AICM_ADMIN_USERNAME:}
   ai:
     base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
     model: ${OLLAMA_MODEL:qwen3-vl:4b-instruct-q4_K_M}
     connect-timeout: 1s
     read-timeout: 2s
-
-spring:
-  ai:
-    ollama:
-      base-url: ${OLLAMA_BASE_URL:http://ollama:11434}
-      chat:
-        model: qwen3-vl:4b-instruct-q4_K_M
-        options:
-          temperature: 0
-          num-predict: 1024
