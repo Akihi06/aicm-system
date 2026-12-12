@@ -1,0 +1,87 @@
+package com.aicm.space.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+import com.aicm.space.domain.*;
+import com.aicm.task.domain.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.*;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+class CollaborationServiceTest {
+    private CollaborationRepository repository;
+    private CollaborationService service;
+    private final Instant now = Instant.parse("2026-12-02T06:00:00Z");
+
+    @BeforeEach void setUp(){repository=mock(CollaborationRepository.class);service=new CollaborationService(repository,new ObjectMapper(),Clock.fixed(now,ZoneOffset.UTC));}
+
+    @Test void createsSpaceAndMakesCreatorTheOnlyAdmin(){
+        when(repository.findIdempotentResult("u1","CREATE_SPACE","11111111-1111-1111-1111-111111111111")).thenReturn(Optional.empty());
+        when(repository.findUsername("u1")).thenReturn(Optional.of("akihi06"));
+        Space result=service.createSpace("u1","11111111-1111-1111-1111-111111111111","课程项目"," 说明 ");
+        assertThat(result.name()).isEqualTo("课程项目");
+        ArgumentCaptor<SpaceMember> member=ArgumentCaptor.forClass(SpaceMember.class);
+        verify(repository).insertMember(member.capture());
+        assertThat(member.getValue().role()).isEqualTo(SpaceRole.SPACE_ADMIN);
+        assertThat(member.getValue().userId()).isEqualTo("u1");
+    }
+
+    @Test void refusesManagementByOrdinaryMember(){
+        Space space=space();
+        when(repository.findSpace("s1")).thenReturn(Optional.of(space));
+        when(repository.findActiveMember("s1","u2")).thenReturn(Optional.of(member("u2",SpaceRole.MEMBER)));
+        assertThatThrownBy(()->service.updateSpace("u2","s1",0,"11111111-1111-1111-1111-111111111111","new",null,false))
+                .isInstanceOf(CollaborationException.class).hasMessage("没有执行此操作的权限");
+    }
+
+    @Test void enforcesExecutorCountAndCurrentMembership(){
+        stubAdmin();
+        when(repository.findIdempotentResult("u1","CREATE_SHARED_TASK","11111111-1111-1111-1111-111111111111")).thenReturn(Optional.empty());
+        when(repository.findActiveMembers("s1")).thenReturn(List.of(member("u1",SpaceRole.SPACE_ADMIN),member("u2",SpaceRole.MEMBER)));
+        assertThatThrownBy(()->service.createSharedTask("u1","11111111-1111-1111-1111-111111111111","s1","任务",null,now.plusSeconds(3600),ExecutionMode.MULTI,List.of("u2")))
+                .isInstanceOf(CollaborationException.class).hasMessage("执行人数不符合执行方式");
+        assertThatThrownBy(()->service.createSharedTask("u1","11111111-1111-1111-1111-111111111111","s1","任务",null,now.plusSeconds(3600),ExecutionMode.SINGLE,List.of("missing")))
+                .isInstanceOf(CollaborationException.class).hasMessage("执行人员必须是当前空间成员");
+    }
+
+    @Test void createsSharedTaskAndInitialExecutorRecordsAtomically(){
+        stubAdmin();
+        when(repository.findIdempotentResult("u1","CREATE_SHARED_TASK","11111111-1111-1111-1111-111111111111")).thenReturn(Optional.empty());
+        when(repository.findActiveMembers("s1")).thenReturn(List.of(member("u1",SpaceRole.SPACE_ADMIN),member("u2",SpaceRole.MEMBER)));
+        when(repository.findUsername(any())).thenReturn(Optional.of("user"));
+        ArgumentCaptor<SharedTask> task=ArgumentCaptor.forClass(SharedTask.class);
+        service.createSharedTask("u1","11111111-1111-1111-1111-111111111111","s1","任务",null,now.plusSeconds(3600),ExecutionMode.MULTI,List.of("u1","u2"));
+        verify(repository).insertTask(task.capture());
+        verify(repository,times(2)).insertExecutor(any());
+        verify(repository).insertChange(any());
+        assertThat(task.getValue().overallStatus()).isEqualTo(ExecutionStatus.NOT_STARTED);
+    }
+
+    @Test void removedMemberCannotReadSpaceEvenWhenHistoricalAssignmentsRemain(){
+        when(repository.findSpace("s1")).thenReturn(Optional.of(space()));
+        when(repository.findActiveMember("s1","u2")).thenReturn(Optional.empty());
+        assertThatThrownBy(()->service.getSpace("u2","s1")).isInstanceOf(CollaborationException.class)
+                .hasMessage("没有执行此操作的权限");
+    }
+
+    @Test void acceptingInvitationReactivatesAFormerMember(){
+        SpaceInvitation invitation=new SpaceInvitation("i1","s1","空间","u1","u2","former",null,InvitationStatus.PENDING,null,now);
+        when(repository.findInvitation("i1")).thenReturn(Optional.of(invitation),Optional.of(new SpaceInvitation("i1","s1","空间","u1","u2","former",null,InvitationStatus.ACCEPTED,now,now)));
+        when(repository.findSpace("s1")).thenReturn(Optional.of(space()));
+        when(repository.respondInvitation("i1","u2","ACCEPTED",now)).thenReturn(true);
+        service.respondInvitation("u2","i1",true);
+        verify(repository).activateMember(argThat(member -> member.userId().equals("u2") && member.role()==SpaceRole.MEMBER));
+        verify(repository).insertSpaceChange(any());
+    }
+
+    private void stubAdmin(){when(repository.findSpace("s1")).thenReturn(Optional.of(space()));when(repository.findActiveMember("s1","u1")).thenReturn(Optional.of(member("u1",SpaceRole.SPACE_ADMIN)));}
+    private Space space(){return new Space("s1","u1","空间",null,SpaceStatus.ACTIVE,0,now,now);}
+    private SpaceMember member(String id,SpaceRole role){return new SpaceMember("m-"+id,"s1",id,id,role,now,null);}
+}

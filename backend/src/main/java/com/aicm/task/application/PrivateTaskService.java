@@ -1,0 +1,160 @@
+package com.aicm.task.application;
+
+import com.aicm.task.domain.ExecutionStatus;
+import com.aicm.task.domain.PrivateTask;
+import com.aicm.task.domain.TaskSource;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PrivateTaskService {
+    private static final String CREATE_OPERATION = "CREATE_PRIVATE_TASK";
+    private final PrivateTaskRepository repository;
+    private final Clock clock;
+
+    @Autowired
+    public PrivateTaskService(PrivateTaskRepository repository) {
+        this(repository, Clock.systemUTC());
+    }
+
+    PrivateTaskService(PrivateTaskRepository repository, Clock clock) {
+        this.repository = repository;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public PrivateTask create(String ownerId, String idempotencyKey, String title, String requirement,
+                              Instant dueAt, TaskSource source) {
+        validateKey(idempotencyKey);
+        validateContent(title, requirement);
+        var existing = repository.findIdempotentResult(ownerId, CREATE_OPERATION, idempotencyKey);
+        if (existing.isPresent()) {
+            return get(ownerId, existing.get());
+        }
+
+        Instant now = clock.instant();
+        PrivateTask task = new PrivateTask(UUID.randomUUID().toString(), ownerId, title.trim(),
+                normalize(requirement), dueAt, 0, ExecutionStatus.NOT_STARTED,
+                source == null ? TaskSource.MANUAL : source, 0, now, now);
+        try {
+            repository.insert(task);
+            repository.saveIdempotentResult(ownerId, CREATE_OPERATION, idempotencyKey, task.id(), now);
+        } catch (DuplicateKeyException race) {
+            String resultId = repository.findIdempotentResult(ownerId, CREATE_OPERATION, idempotencyKey)
+                    .orElseThrow(() -> race);
+            return get(ownerId, resultId);
+        }
+        return task;
+    }
+
+    public List<PrivateTask> list(String ownerId, String keyword, ExecutionStatus status,
+                                  Instant dueFrom, Instant dueTo) {
+        return repository.findOwned(ownerId, keyword, status, dueFrom, dueTo);
+    }
+
+    public PrivateTask get(String ownerId, String taskId) {
+        return repository.findOwned(taskId, ownerId)
+                .orElseThrow(() -> new TaskException("TASK-404", HttpStatus.NOT_FOUND, "事项不存在或无权访问"));
+    }
+
+    @Transactional
+    public PrivateTask update(String ownerId, String taskId, long expectedVersion, String title,
+                              String requirement, boolean requirementProvided, Instant dueAt,
+                              boolean dueAtProvided) {
+        PrivateTask current = get(ownerId, taskId);
+        String nextTitle = title == null ? current.title() : title;
+        String nextRequirement = requirementProvided ? normalize(requirement) : current.requirement();
+        Instant nextDueAt = dueAtProvided ? dueAt : current.dueAt();
+        validateContent(nextTitle, nextRequirement);
+        boolean updated = repository.updateContent(taskId, ownerId, expectedVersion, nextTitle.trim(),
+                nextRequirement, nextDueAt, clock.instant());
+        if (!updated) throw conflict();
+        return get(ownerId, taskId);
+    }
+
+    @Transactional
+    public PrivateTask updateProgress(String ownerId, String taskId, long expectedVersion, int progressPercent) {
+        if (progressPercent < 0 || progressPercent > 100) {
+            throw new TaskException("TASK-PROGRESS-INVALID", HttpStatus.BAD_REQUEST, "进度必须在 0 到 100 之间");
+        }
+        get(ownerId, taskId);
+        ExecutionStatus status = progressPercent == 0 ? ExecutionStatus.NOT_STARTED
+                : progressPercent == 100 ? ExecutionStatus.COMPLETED : ExecutionStatus.IN_PROGRESS;
+        if (!repository.updateProgress(taskId, ownerId, expectedVersion, progressPercent, status, clock.instant())) {
+            throw conflict();
+        }
+        return get(ownerId, taskId);
+    }
+
+    @Transactional
+    public void delete(String ownerId, String taskId, long expectedVersion, boolean confirmed) {
+        if (!confirmed) {
+            throw new TaskException("TASK-DELETE-CONFIRM", HttpStatus.BAD_REQUEST, "删除事项前需要明确确认");
+        }
+        get(ownerId, taskId);
+        if (!repository.delete(taskId, ownerId, expectedVersion)) throw conflict();
+    }
+
+    public List<MyTaskView> listMyTasks(String userId, String keyword, ExecutionStatus status,
+                                        Instant dueFrom, Instant dueTo) {
+        List<MyTaskView> result = new ArrayList<>();
+        for (PrivateTask task : repository.findOwned(userId, keyword, status, dueFrom, dueTo)) {
+            result.add(new MyTaskView(task.id(), "PRIVATE", task.title(), task.requirement(), task.dueAt(),
+                    task.status(), task.progressPercent(), null, null, task.version(), task.createdAt(),
+                    deadlineState(task.dueAt(), task.status())));
+        }
+        for (PrivateTaskRepository.MyTaskItem task : repository.findAssignedShared(userId, keyword, status, dueFrom, dueTo)) {
+            result.add(new MyTaskView(task.id(), task.source(), task.title(), task.requirement(), task.dueAt(),
+                    task.status(), task.progressPercent(), task.spaceId(), task.spaceName(), null, task.createdAt(),
+                    deadlineState(task.dueAt(), task.status())));
+        }
+        result.sort(Comparator.comparing(MyTaskView::dueAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(MyTaskView::createdAt).thenComparing(MyTaskView::id));
+        return List.copyOf(result);
+    }
+
+    private String deadlineState(Instant dueAt, ExecutionStatus status) {
+        if (status == ExecutionStatus.COMPLETED) return "COMPLETED";
+        if (dueAt == null) return "NO_DEADLINE";
+        return dueAt.isBefore(clock.instant()) ? "OVERDUE" : "ACTIVE";
+    }
+
+    private static void validateContent(String title, String requirement) {
+        if (title == null || title.isBlank() || title.trim().length() > 100) {
+            throw new TaskException("TASK-TITLE-INVALID", HttpStatus.BAD_REQUEST, "标题需为 1 到 100 个字符");
+        }
+        if (requirement != null && requirement.length() > 2000) {
+            throw new TaskException("TASK-REQUIREMENT-INVALID", HttpStatus.BAD_REQUEST, "要求不能超过 2000 个字符");
+        }
+    }
+
+    private static void validateKey(String key) {
+        try {
+            UUID.fromString(key);
+        } catch (Exception exception) {
+            throw new TaskException("IDEMPOTENCY-KEY-INVALID", HttpStatus.BAD_REQUEST,
+                    "Idempotency-Key 必须是 UUID");
+        }
+    }
+
+    private static String normalize(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static TaskException conflict() {
+        return new TaskException("TASK-409", HttpStatus.CONFLICT, "事项已被其他操作更新，请刷新后重试");
+    }
+
+    public record MyTaskView(String id, String source, String title, String requirement, Instant dueAt,
+                             ExecutionStatus status, Integer progressPercent, String spaceId, String spaceName,
+                             Long version, Instant createdAt, String deadlineState) { }
+}
