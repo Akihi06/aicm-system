@@ -20,7 +20,7 @@ class CollaborationServiceTest {
     private CollaborationService service;
     private final Instant now = Instant.parse("2026-12-02T06:00:00Z");
 
-    @BeforeEach void setUp(){repository=mock(CollaborationRepository.class);service=new CollaborationService(repository,new ObjectMapper(),Clock.fixed(now,ZoneOffset.UTC));}
+    @BeforeEach void setUp(){repository=mock(CollaborationRepository.class);service=new CollaborationService(repository,new ObjectMapper(),Clock.fixed(now,ZoneOffset.UTC),mock(com.aicm.audit.AuditLog.class));}
 
     @Test void createsSpaceAndMakesCreatorTheOnlyAdmin(){
         when(repository.findIdempotentResult("u1","CREATE_SPACE","11111111-1111-1111-1111-111111111111")).thenReturn(Optional.empty());
@@ -79,6 +79,36 @@ class CollaborationServiceTest {
         service.respondInvitation("u2","i1",true);
         verify(repository).activateMember(argThat(member -> member.userId().equals("u2") && member.role()==SpaceRole.MEMBER));
         verify(repository).insertSpaceChange(any());
+    }
+
+    @Test void reassignmentCanSwitchModeAndRetainProgress(){
+        stubAdmin();
+        SharedTask task=new SharedTask("t1","u1","s1","分工",null,null,ExecutionMode.MULTI,ExecutionStatus.IN_PROGRESS,3,now,now);
+        TaskExecutor retained=new TaskExecutor("t1","u1","alice",ExecutionStatus.COMPLETED,now,now,2);
+        TaskExecutor departed=new TaskExecutor("t1","u2","bob",ExecutionStatus.NOT_STARTED,null,null,0);
+        when(repository.findTask("t1")).thenReturn(Optional.of(task));
+        when(repository.findActiveMembers("s1")).thenReturn(List.of(member("u1",SpaceRole.SPACE_ADMIN)));
+        when(repository.findExecutors("t1")).thenReturn(List.of(retained,departed),List.of(retained));
+        when(repository.updateTaskAssignment("t1",3,ExecutionMode.SINGLE,ExecutionStatus.COMPLETED,now)).thenReturn(true);
+        service.replaceExecutors("u1","t1",3,List.of("u1"),"已交接",ExecutionMode.SINGLE);
+        verify(repository).archiveAndDeleteExecutor("t1","u2","u1",now);
+        verify(repository,never()).insertExecutor(any());
+        verify(repository).updateTaskAssignment("t1",3,ExecutionMode.SINGLE,ExecutionStatus.COMPLETED,now);
+    }
+
+    @Test void cannotWithdrawAnotherSpacesInvitation(){
+        stubAdmin();
+        SpaceInvitation invitation=new SpaceInvitation("i1","s2","另一空间","u3","u2","bob",null,InvitationStatus.PENDING,null,now);
+        when(repository.findInvitation("i1")).thenReturn(Optional.of(invitation));
+        assertThatThrownBy(()->service.cancelInvitation("u1","s1","i1")).isInstanceOf(CollaborationException.class);
+        verify(repository,never()).respondInvitation(any(),any(),any(),any());
+    }
+
+    @Test void creatorCannotLeaveAndMembersMustConfirm(){
+        stubAdmin();
+        assertThatThrownBy(()->service.leaveSpace("u1","s1",true)).isInstanceOf(CollaborationException.class);
+        assertThatThrownBy(()->service.leaveSpace("u2","s1",false)).isInstanceOf(CollaborationException.class);
+        verify(repository,never()).endMember(any(),any(),any());
     }
 
     private void stubAdmin(){when(repository.findSpace("s1")).thenReturn(Optional.of(space()));when(repository.findActiveMember("s1","u1")).thenReturn(Optional.of(member("u1",SpaceRole.SPACE_ADMIN)));}

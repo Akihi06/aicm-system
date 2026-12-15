@@ -32,15 +32,25 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/v1/ai")
 public class AiController {
     private final AiWorkflowService service;
-    public AiController(AiWorkflowService service){this.service=service;}
+    private final InferenceJobs jobs;
+    public AiController(AiWorkflowService service, InferenceJobs jobs) {
+        this.service = service;
+        this.jobs = jobs;
+    }
+
+    @DeleteMapping("/requests/{id}")
+    ApiResponse<?> cancel(@AuthenticationPrincipal AccountPrincipal user, @PathVariable java.util.UUID id) {
+        return ok(jobs.cancel(user.id(), id));
+    }
 
     @PostMapping("/extract/text") ApiResponse<?> extractText(@AuthenticationPrincipal AccountPrincipal user,@Valid @RequestBody TextExtractRequest request){return ok(service.extractText(user.id(),request.rawContent(),request.sourceMessageDate()));}
     @PostMapping(value="/extract/image",consumes="multipart/form-data") ApiResponse<?> extractImage(@AuthenticationPrincipal AccountPrincipal user,@RequestParam MultipartFile image,@RequestParam(required=false) LocalDate sourceMessageDate) throws IOException{return ok(service.extractImage(user.id(),image.getBytes(),image.getContentType(),sourceMessageDate));}
     @GetMapping("/drafts") ApiResponse<?> drafts(@AuthenticationPrincipal AccountPrincipal user){return ok(service.listDrafts(user.id()));}
     @PatchMapping("/drafts/{id}") ApiResponse<?> updateDraft(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String id,@RequestHeader("If-Match") long version,@Valid @RequestBody UpdateDraftRequest request){return ok(service.updateDraft(user.id(),id,version,request.title(),request.requirement(),instant(request.dueAt()),request.personHints(),request.uncertainFields()));}
     @DeleteMapping("/drafts/{id}") ApiResponse<?> deleteDraft(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String id){service.deleteDraft(user.id(),id);return ok(java.util.Map.of("deleted",true));}
-    @PostMapping("/drafts/confirm") ApiResponse<?> confirm(@AuthenticationPrincipal AccountPrincipal user,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody ConfirmDraftsRequest request){return ok(service.confirm(user.id(),key,request.draftIds(),request.destination(),request.spaceId(),request.executionMode(),request.executorIds()));}
+    @PostMapping("/drafts/confirm") ApiResponse<?> confirm(@AuthenticationPrincipal AccountPrincipal user,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody ConfirmDraftsRequest request){return ok(service.confirm(user.id(),key,request.draftIds(),request.destination(),request.spaceId(),request.executionMode(),request.executorIds(),request.assignments()));}
     @PostMapping("/suggestions") ApiResponse<?> suggest(@AuthenticationPrincipal AccountPrincipal user,@Valid @RequestBody SuggestUpdateRequest request){return ok(service.suggestUpdate(user.id(),request.targetType(),request.targetTaskId(),request.rawContent(),request.sourceMessageDate()));}
+    @PostMapping(value="/suggestions/image",consumes="multipart/form-data") ApiResponse<?> suggestImage(@AuthenticationPrincipal AccountPrincipal user,@RequestParam String targetType,@RequestParam String targetTaskId,@RequestParam MultipartFile image,@RequestParam(required=false) LocalDate sourceMessageDate) throws IOException{return ok(service.suggestUpdateImage(user.id(),targetType,targetTaskId,image.getBytes(),image.getContentType(),sourceMessageDate));}
     @GetMapping("/suggestions") ApiResponse<?> suggestions(@AuthenticationPrincipal AccountPrincipal user){return ok(service.listSuggestions(user.id()));}
     @PatchMapping("/suggestions/{id}") ApiResponse<?> updateSuggestion(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String id,@RequestHeader("If-Match") long version,@Valid @RequestBody UpdateSuggestionRequest request){return ok(service.updateSuggestion(user.id(),id,version,request.title(),request.requirement(),instant(request.dueAt()),request.changedFields()));}
     @PostMapping("/suggestions/{id}/apply") ApiResponse<?> apply(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String id,@RequestHeader("If-Match") long version){return ok(service.applySuggestion(user.id(),id,version));}
@@ -50,7 +60,7 @@ public class AiController {
     private static <T> ApiResponse<T> ok(T data){return ApiResponse.success(data,TraceContext.current());}
     public record TextExtractRequest(@NotBlank @Size(max=4000) String rawContent,LocalDate sourceMessageDate){}
     public record UpdateDraftRequest(@NotBlank @Size(max=100) String title,@Size(max=2000) String requirement,String dueAt,List<String> personHints,List<String> uncertainFields){}
-    public record ConfirmDraftsRequest(@NotEmpty @Size(max=20) List<String> draftIds,String destination,String spaceId,ExecutionMode executionMode,List<String> executorIds){}
+    public record ConfirmDraftsRequest(@NotEmpty @Size(max=20) List<String> draftIds,String destination,String spaceId,ExecutionMode executionMode,List<String> executorIds,java.util.Map<String,AiWorkflowService.Assignment> assignments){}
     public record SuggestUpdateRequest(@NotBlank String targetType,@NotBlank String targetTaskId,@NotBlank @Size(max=4000) String rawContent,LocalDate sourceMessageDate){}
     public record UpdateSuggestionRequest(@Size(max=100) String title,@Size(max=2000) String requirement,String dueAt,@NotEmpty List<String> changedFields){}
 }

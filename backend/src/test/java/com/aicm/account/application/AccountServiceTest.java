@@ -41,8 +41,26 @@ class AccountServiceTest {
     void rejectsMismatchedOrShortPassword() {
         assertThatThrownBy(() -> service.register("akihi06", PASSWORD, "different password"))
                 .isInstanceOf(PasswordPolicyException.class).hasMessage("两次输入的密码不一致");
-        assertThatThrownBy(() -> service.register("akihi06", "too short", "too short"))
-                .isInstanceOf(PasswordPolicyException.class).hasMessage("密码长度必须为 15 至 64 个字符");
+        assertThatThrownBy(() -> service.register("akihi06", "short12", "short12"))
+                .isInstanceOf(PasswordPolicyException.class).hasMessage("密码长度必须为 8 至 64 个字符");
+    }
+
+    @Test
+    void acceptsEightCharactersForRegistrationChangeAndRecovery() {
+        RegistrationResult result = service.register("akihi06", "Lake.526", "Lake.526");
+        CredentialChangeResult updated = service.changePassword(result.account().id(), "Lake.526",
+                "Tree.627", "Tree.627");
+        service.resetPassword("akihi06", updated.recoveryCode(), "Boat.728", "Boat.728");
+        assertThat(service.authenticate("akihi06", "Boat.728").id()).isEqualTo(result.account().id());
+    }
+
+    @Test
+    void rejectsCommonBlankAndOverlongPasswords() {
+        for (String password : new String[]{"12345678", "PassWord", "        ", "a".repeat(65)}) {
+            assertThatThrownBy(() -> service.register("akihi06", password, password))
+                    .isInstanceOf(PasswordPolicyException.class);
+        }
+        AccountService.validatePassword("xY".repeat(32), "xY".repeat(32));
     }
 
     @Test

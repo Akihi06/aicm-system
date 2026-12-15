@@ -39,6 +39,20 @@ public class SpaceController {
     void remove(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,@PathVariable String memberId,
                 @RequestParam(defaultValue="false") boolean confirmed){service.removeMember(user.id(),spaceId,memberId,confirmed);}
 
+    @PostMapping("/spaces/{spaceId}/leave") @ResponseStatus(HttpStatus.NO_CONTENT)
+    void leave(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,
+               @RequestParam(defaultValue="false") boolean confirmed){service.leaveSpace(user.id(),spaceId,confirmed);}
+
+    @GetMapping("/spaces/{spaceId}/invitations")
+    ApiResponse<?> sent(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId){
+        return ok(service.sentInvitations(user.id(),spaceId));
+    }
+
+    @DeleteMapping("/spaces/{spaceId}/invitations/{invitationId}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    void cancel(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,@PathVariable String invitationId){
+        service.cancelInvitation(user.id(),spaceId,invitationId);
+    }
+
     @PostMapping("/spaces/{spaceId}/invitations") @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<?> invite(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,
                           @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody InviteMemberRequest request){

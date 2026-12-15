@@ -8,6 +8,8 @@ import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 @Configuration
@@ -20,27 +22,21 @@ public class SecurityConfig {
             CredentialVersionFilter credentialVersionFilter
     ) throws Exception {
         return http
-                .csrf(csrf -> csrf.ignoringRequestMatchers(
-                        "/api/v1/accounts",
-                        "/api/v1/sessions",
-                        "/api/v1/sessions/current",
-                        "/api/v1/accounts/current/password",
-                        "/api/v1/accounts/password-resets",
-                        "/api/v1/spaces/**",
-                        "/api/v1/tasks/**",
-                        "/api/v1/private-tasks/**",
-                        "/api/v1/my-tasks",
-                        "/api/v1/ai/**",
-                        "/api/v1/governance/**",
-                        "/api/v1/invitations/**",
-                        "/api/v1/notifications/**"
-                ))
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(new HttpSessionCsrfTokenRepository())
+                        .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/api/v1/system/status").denyAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                WebPages.ROUTES).permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/index.html", "/assets/**", "/campus/**").permitAll()
                         .requestMatchers(
                                 "/api/v1/accounts",
                                 "/api/v1/sessions",
                                 "/api/v1/accounts/password-resets",
+                                "/api/v1/accounts/email-resets/codes",
+                                "/api/v1/accounts/email-resets",
+                                "/api/v1/csrf",
                                 "/actuator/health"
                         ).permitAll()
                         .anyRequest().authenticated())

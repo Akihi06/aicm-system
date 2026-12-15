@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: aicm-campus
+    runtime: docker
+    branch: feat/aicm-cloud
+    region: singapore
+    plan: free
+    autoDeployTrigger: "off"
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: TIDB_HOST
+        sync: false
+      - key: TIDB_DATABASE
+        value: aicm
+      - key: TIDB_USER
+        sync: false
+      - key: TIDB_PASSWORD
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: AICM_AI_DAILY_LIMIT
+        value: "20"

@@ -34,7 +34,7 @@ public class SharedTaskController {
     @DeleteMapping("/tasks/{taskId}") @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,@RequestHeader("If-Match") long version,@RequestParam(defaultValue="false") boolean confirmed){service.deleteTask(user.id(),taskId,version,confirmed);}
     @PutMapping("/tasks/{taskId}/executors") ApiResponse<?> replaceExecutors(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
-            @RequestHeader("If-Match") long version,@Valid @RequestBody ReplaceExecutorsRequest request){return ok(service.replaceExecutors(user.id(),taskId,version,request.executorIds(),request.reason()));}
+            @RequestHeader("If-Match") long version,@Valid @RequestBody ReplaceExecutorsRequest request){return ok(service.replaceExecutors(user.id(),taskId,version,request.executorIds(),request.reason(),request.executionMode()));}
     @PatchMapping("/tasks/{taskId}/execution-status") ApiResponse<?> updateStatus(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
             @RequestHeader("If-Match") long version,@RequestBody UpdateExecutionStatusRequest request){return ok(service.updateOwnExecutionStatus(user.id(),taskId,version,request.status()));}
     @PostMapping("/tasks/{taskId}/comments") @ResponseStatus(HttpStatus.CREATED)
@@ -55,7 +55,7 @@ public class SharedTaskController {
     public record CreateSharedTaskRequest(@NotBlank String spaceId,@NotBlank @Size(max=100) String title,@Size(max=2000) String requirement,
             String dueAt,@NotNull ExecutionMode executionMode,@NotEmpty List<String> executorIds){}
     public record UpdateSharedTaskRequest(@Size(max=100) String title,@Size(max=2000) String requirement,boolean clearRequirement,String dueAt,boolean clearDueAt){}
-    public record ReplaceExecutorsRequest(@NotEmpty List<String> executorIds,@NotBlank @Size(max=300) String reason){}
+    public record ReplaceExecutorsRequest(ExecutionMode executionMode,@NotEmpty List<String> executorIds,@NotBlank @Size(max=300) String reason){}
     public record UpdateExecutionStatusRequest(@NotNull ExecutionStatus status){}
     public record AddCommentRequest(@NotBlank @Size(max=2000) String content){}
 }

@@ -11,6 +11,7 @@ public record RegisterAccountRequest(
         @Pattern(regexp = "^[A-Za-z0-9_]+$", message = "只能包含字母、数字和下划线")
         String username,
         @NotNull String password,
-        @NotNull String passwordConfirmation
+        @NotNull String passwordConfirmation,
+        @Size(max = 64) String adminInviteCode
 ) {
 }

@@ -1,5 +1,7 @@
 package com.aicm.task.application;
 
+import com.aicm.audit.AuditLog;
+
 import com.aicm.task.domain.ExecutionStatus;
 import com.aicm.task.domain.PrivateTask;
 import com.aicm.task.domain.TaskSource;
@@ -17,16 +19,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PrivateTaskService {
+    private final AuditLog auditLog;
     private static final String CREATE_OPERATION = "CREATE_PRIVATE_TASK";
     private final PrivateTaskRepository repository;
     private final Clock clock;
 
     @Autowired
-    public PrivateTaskService(PrivateTaskRepository repository) {
-        this(repository, Clock.systemUTC());
+    public PrivateTaskService(PrivateTaskRepository repository, AuditLog auditLog) {
+        this(repository, Clock.systemUTC(), auditLog);
     }
 
-    PrivateTaskService(PrivateTaskRepository repository, Clock clock) {
+    PrivateTaskService(PrivateTaskRepository repository, Clock clock, AuditLog auditLog) {
+        this.auditLog = auditLog;
         this.repository = repository;
         this.clock = clock;
     }
@@ -42,6 +46,7 @@ public class PrivateTaskService {
         }
 
         Instant now = clock.instant();
+        TaskDeadline.validate(dueAt, now);
         PrivateTask task = new PrivateTask(UUID.randomUUID().toString(), ownerId, title.trim(),
                 normalize(requirement), dueAt, 0, ExecutionStatus.NOT_STARTED,
                 source == null ? TaskSource.MANUAL : source, 0, now, now);
@@ -53,6 +58,7 @@ public class PrivateTaskService {
                     .orElseThrow(() -> race);
             return get(ownerId, resultId);
         }
+        auditLog.record(ownerId, "CREATED", "PRIVATE_TASK", task.id());
         return task;
     }
 
@@ -75,9 +81,13 @@ public class PrivateTaskService {
         String nextRequirement = requirementProvided ? normalize(requirement) : current.requirement();
         Instant nextDueAt = dueAtProvided ? dueAt : current.dueAt();
         validateContent(nextTitle, nextRequirement);
+        if (!java.util.Objects.equals(nextDueAt, current.dueAt())) {
+            TaskDeadline.validate(nextDueAt, clock.instant());
+        }
         boolean updated = repository.updateContent(taskId, ownerId, expectedVersion, nextTitle.trim(),
                 nextRequirement, nextDueAt, clock.instant());
         if (!updated) throw conflict();
+        auditLog.record(ownerId, "UPDATED", "PRIVATE_TASK", taskId);
         return get(ownerId, taskId);
     }
 
@@ -102,6 +112,7 @@ public class PrivateTaskService {
         }
         get(ownerId, taskId);
         if (!repository.delete(taskId, ownerId, expectedVersion)) throw conflict();
+        auditLog.record(ownerId, "DELETED", "PRIVATE_TASK", taskId);
     }
 
     public List<MyTaskView> listMyTasks(String userId, String keyword, ExecutionStatus status,
@@ -125,7 +136,9 @@ public class PrivateTaskService {
     private String deadlineState(Instant dueAt, ExecutionStatus status) {
         if (status == ExecutionStatus.COMPLETED) return "COMPLETED";
         if (dueAt == null) return "NO_DEADLINE";
-        return dueAt.isBefore(clock.instant()) ? "OVERDUE" : "ACTIVE";
+        Instant now = clock.instant();
+        if (dueAt.isBefore(now)) return "OVERDUE";
+        return dueAt.isAfter(now.plusSeconds(86400)) ? "ACTIVE" : "DUE_SOON";
     }
 
     private static void validateContent(String title, String requirement) {

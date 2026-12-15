@@ -1,5 +1,7 @@
 package com.aicm.ai;
 
+import com.aicm.audit.AuditLog;
+
 import com.aicm.ai.AiModels.BatchResult;
 import com.aicm.ai.AiModels.ConfirmedTask;
 import com.aicm.ai.AiModels.DraftCandidate;
@@ -35,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AiWorkflowService {
+    private final AuditLog auditLog;
     private static final Set<String> UPDATE_FIELDS = Set.of("title", "dueAt", "requirement");
     private final AiWorkflowRepository repository;
     private final AiParseService parser;
@@ -46,11 +49,11 @@ public class AiWorkflowService {
     @Autowired
     public AiWorkflowService(AiWorkflowRepository repository, AiParseService parser,
                              PrivateTaskService privateTasks, CollaborationService collaboration,
-                             ObjectMapper json) {
-        this(repository, parser, privateTasks, collaboration, json, Clock.systemUTC());
+                             ObjectMapper json, AuditLog auditLog) {
+        this(repository, parser, privateTasks, collaboration, json, Clock.systemUTC(), auditLog);
     }
     AiWorkflowService(AiWorkflowRepository repository,AiParseService parser,PrivateTaskService privateTasks,
-                      CollaborationService collaboration,ObjectMapper json,Clock clock){this.repository=repository;this.parser=parser;this.privateTasks=privateTasks;this.collaboration=collaboration;this.json=json;this.clock=clock;}
+                      CollaborationService collaboration,ObjectMapper json,Clock clock,AuditLog auditLog){this.auditLog=auditLog;this.repository=repository;this.parser=parser;this.privateTasks=privateTasks;this.collaboration=collaboration;this.json=json;this.clock=clock;}
 
     @Transactional
     public ExtractionResult extractText(String ownerId,String raw,LocalDate sourceDate){
@@ -59,7 +62,7 @@ public class AiWorkflowService {
         repository.insertInput(inputId,ownerId,"TEXT",raw,null,null,sourceDate,now,now.plusSeconds(7*24*3600));
         ParseOutcome outcome=parser.parseText(raw,sourceDate);
         if(!outcome.success())return new ExtractionResult(inputId,false,List.of(),outcome.message(),outcome.code());
-        List<DraftView> created=persistCandidates(ownerId,inputId,outcome.drafts(),now);
+        List<DraftView> created=persistCandidates(ownerId,inputId,outcome.drafts(),raw,sourceDate,now);
         return new ExtractionResult(inputId,true,created,null,null);
     }
 
@@ -71,7 +74,7 @@ public class AiWorkflowService {
         repository.insertInput(inputId,ownerId,"IMAGE",null,bytes,mediaType,sourceDate,now,now.plusSeconds(7*24*3600));
         ParseOutcome outcome=parser.parseImage(bytes,mediaType,sourceDate);
         if(!outcome.success())return new ExtractionResult(inputId,false,List.of(),outcome.message(),outcome.code());
-        return new ExtractionResult(inputId,true,persistCandidates(ownerId,inputId,outcome.drafts(),now),null,null);
+        return new ExtractionResult(inputId,true,persistCandidates(ownerId,inputId,outcome.drafts(),null,sourceDate,now),null,null);
     }
 
     public List<DraftView> listDrafts(String ownerId){return repository.listDrafts(ownerId);}
@@ -93,6 +96,14 @@ public class AiWorkflowService {
     @Transactional
     public BatchResult confirm(String ownerId,String requestKey,List<String> draftIds,String destination,
                                String spaceId,ExecutionMode mode,List<String> executorIds){
+        return confirm(ownerId,requestKey,draftIds,destination,spaceId,mode,executorIds,null);
+    }
+
+    public record Assignment(ExecutionMode executionMode,List<String> executorIds) {}
+
+    @Transactional
+    public BatchResult confirm(String ownerId,String requestKey,List<String> draftIds,String destination,
+                               String spaceId,ExecutionMode mode,List<String> executorIds,Map<String,Assignment> assignments){
         validateKey(requestKey);
         var previous=repository.findBatch(ownerId,requestKey); if(previous.isPresent())return previous.get();
         List<String> ids=draftIds==null?List.of():new ArrayList<>(new LinkedHashSet<>(draftIds));
@@ -101,16 +112,20 @@ public class AiWorkflowService {
         if(!List.of("PRIVATE","SHARED").contains(target))throw bad("AI-DESTINATION","保存位置不合法");
         List<DraftView> drafts=ids.stream().map(value->requireDraft(ownerId,value)).toList();
         drafts.forEach(d->{if(!"PENDING".equals(d.status()))throw conflict("草稿已被处理");validateDraft(d.title(),d.requirement());});
+        if ("SHARED".equals(target) && assignments!=null && !assignments.keySet().equals(Set.copyOf(ids)))
+            throw bad("AI-SHARED-CONFIG","请为每条选中的草稿单独指定执行人");
         List<ConfirmedTask> created=new ArrayList<>();
         for(DraftView draft:drafts){
             String itemKey=UUID.nameUUIDFromBytes((requestKey+":"+draft.id()).getBytes(StandardCharsets.UTF_8)).toString();
             String taskId;
             if("PRIVATE".equals(target))taskId=privateTasks.create(ownerId,itemKey,draft.title(),draft.requirement(),draft.dueAt(),TaskSource.AI_CONFIRMED).id();
             else{
-                if(spaceId==null||mode==null||executorIds==null||executorIds.isEmpty())throw bad("AI-SHARED-CONFIG","创建共享事项前须选择空间、执行方式和执行人员");
-                taskId=collaboration.createSharedTask(ownerId,itemKey,spaceId,draft.title(),draft.requirement(),draft.dueAt(),mode,executorIds).task().id();
+                Assignment item=assignments==null?new Assignment(mode,executorIds):assignments.get(draft.id());
+                if(spaceId==null||item==null||item.executionMode()==null||item.executorIds()==null||item.executorIds().isEmpty())throw bad("AI-SHARED-CONFIG","创建共享事项前须选择空间、执行方式和执行人员");
+                taskId=collaboration.createSharedTask(ownerId,itemKey,spaceId,draft.title(),draft.requirement(),draft.dueAt(),item.executionMode(),item.executorIds()).task().id();
             }
             if(!repository.markDraft(ownerId,draft.id(),"PENDING","CREATED",taskId,target,clock.instant()))throw conflict("草稿状态已变化");
+            auditLog.record(ownerId, "AI_DRAFT_CONFIRMED", target + "_TASK", taskId);
             created.add(new ConfirmedTask(draft.id(),taskId,target));
         }
         BatchResult result=new BatchResult(id(),List.copyOf(created));
@@ -121,17 +136,34 @@ public class AiWorkflowService {
     @Transactional
     public SuggestionResult suggestUpdate(String ownerId,String targetType,String targetId,String raw,LocalDate sourceDate){
         if(raw==null||raw.isBlank()||raw.length()>4000)throw bad("AI-INPUT-INVALID","补充通知需为1到4000个字符");
-        String type=targetType==null?"":targetType.toUpperCase(); long baseVersion; Map<String,Object> current;
-        if("PRIVATE".equals(type)){var task=privateTasks.get(ownerId,targetId);baseVersion=task.version();current=Map.of("title",task.title(),"requirement",task.requirement()==null?"":task.requirement(),"dueAt",task.dueAt()==null?"":task.dueAt().toString());}
-        else if("SHARED".equals(type)){var task=collaboration.getTask(ownerId,targetId).task();baseVersion=task.version();current=Map.of("title",task.title(),"requirement",task.requirement()==null?"":task.requirement(),"dueAt",task.dueAt()==null?"":task.dueAt().toString());}
-        else throw bad("AI-TARGET-TYPE","事项类型不合法");
+        CurrentTarget target=currentTarget(ownerId,targetType,targetId);
         String inputId=id();Instant now=clock.instant();repository.insertInput(inputId,ownerId,"TEXT",raw,null,null,sourceDate,now,now.plusSeconds(7*24*3600));
-        UpdateCandidate c=parser.parseUpdate(raw,sourceDate,write(current));
-        if(c==null)return new SuggestionResult(inputId,false,null,"本地 AI 暂时不可用，已有事项未改变","AI-UNAVAILABLE");
+        return persistSuggestion(ownerId,inputId,target,parser.parseUpdate(raw,sourceDate,write(target.current())),raw,sourceDate,now);
+    }
+
+    @Transactional
+    public SuggestionResult suggestUpdateImage(String ownerId,String targetType,String targetId,byte[] image,String mediaType,LocalDate sourceDate){
+        if(image==null||image.length==0||image.length>5*1024*1024)throw bad("AI-IMAGE-SIZE","截图须小于5MB");
+        if(!List.of("image/png","image/jpeg").contains(mediaType))throw bad("AI-IMAGE-TYPE","仅支持PNG或JPG截图");
+        CurrentTarget target=currentTarget(ownerId,targetType,targetId);
+        String inputId=id();Instant now=clock.instant();repository.insertInput(inputId,ownerId,"IMAGE",null,image,mediaType,sourceDate,now,now.plusSeconds(7*24*3600));
+        return persistSuggestion(ownerId,inputId,target,parser.parseUpdateImage(image,mediaType,sourceDate,write(target.current())),null,sourceDate,now);
+    }
+
+    private SuggestionResult persistSuggestion(String ownerId,String inputId,CurrentTarget target,UpdateCandidate candidate,String raw,LocalDate sourceDate,Instant now){
+        UpdateCandidate c = AiNoticePolicy.update(candidate,target.current(),raw,referenceDate(sourceDate,now));
+        if(c==null)return new SuggestionResult(inputId,false,null,"AI 暂时不可用，已有事项未改变","AI-UNAVAILABLE");
         List<String> fields=c.changedFields()==null?List.of():c.changedFields().stream().filter(UPDATE_FIELDS::contains).distinct().toList();
         if(!c.related()||fields.isEmpty())return new SuggestionResult(inputId,false,null,c.explanation()==null?"通知无关或没有明确变更":c.explanation(),"AI-NO-CHANGE");
-        String suggestionId=id();repository.insertSuggestion(suggestionId,inputId,ownerId,targetId,type,baseVersion,c.title(),c.requirement(),parseInstant(c.dueAt()),write(fields),write(c.evidence()==null?Map.of():c.evidence()),now);
+        String suggestionId=id();repository.insertSuggestion(suggestionId,inputId,ownerId,target.id(),target.type(),target.version(),c.title(),c.requirement(),parseInstant(c.dueAt()),write(fields),write(c.evidence()==null?Map.of():c.evidence()),now);
         return new SuggestionResult(inputId,true,requireSuggestion(ownerId,suggestionId),null,null);
+    }
+
+    private CurrentTarget currentTarget(String ownerId,String targetType,String targetId){
+        String type=targetType==null?"":targetType.toUpperCase();
+        if("PRIVATE".equals(type)){var task=privateTasks.get(ownerId,targetId);return new CurrentTarget(type,targetId,task.version(),Map.of("title",task.title(),"requirement",task.requirement()==null?"":task.requirement(),"dueAt",task.dueAt()==null?"":task.dueAt().toString()));}
+        if("SHARED".equals(type)){var task=collaboration.getEditableTask(ownerId,targetId).task();return new CurrentTarget(type,targetId,task.version(),Map.of("title",task.title(),"requirement",task.requirement()==null?"":task.requirement(),"dueAt",task.dueAt()==null?"":task.dueAt().toString()));}
+        throw bad("AI-TARGET-TYPE","事项类型不合法");
     }
 
     public List<SuggestionView> listSuggestions(String ownerId){return repository.listSuggestions(ownerId);}
@@ -145,11 +177,27 @@ public class AiWorkflowService {
         SuggestionView s=requireSuggestion(ownerId,id);if(!"PENDING".equals(s.status()))throw conflict("建议已被处理");Set<String> f=Set.copyOf(s.changedFields());Object result;
         if("PRIVATE".equals(s.targetTaskType()))result=privateTasks.update(ownerId,s.targetTaskId(),s.baseVersion(),f.contains("title")?s.proposedTitle():null,s.proposedRequirement(),f.contains("requirement"),s.proposedDueAt(),f.contains("dueAt"));
         else result=collaboration.updateTask(ownerId,s.targetTaskId(),s.baseVersion(),UUID.randomUUID().toString(),f.contains("title")?s.proposedTitle():null,s.proposedRequirement(),f.contains("requirement"),s.proposedDueAt(),f.contains("dueAt"));
-        if(!repository.markSuggestion(ownerId,id,version,"PENDING","APPLIED",clock.instant()))throw conflict("建议状态已变化");return result;
+        if(!repository.markSuggestion(ownerId,id,version,"PENDING","APPLIED",clock.instant()))throw conflict("建议状态已变化");
+        auditLog.record(ownerId, "AI_SUGGESTION_APPLIED", s.targetTaskType() + "_TASK", s.targetTaskId());
+        return result;
     }
     @Transactional public void discardSuggestion(String ownerId,String id,long version){requireSuggestion(ownerId,id);if(!repository.markSuggestion(ownerId,id,version,"PENDING","DISCARDED",clock.instant()))throw conflict("建议状态已变化");}
 
-    private List<DraftView> persistCandidates(String ownerId,String inputId,List<DraftCandidate> candidates,Instant now){List<DraftView> result=new ArrayList<>();for(DraftCandidate c:candidates){String draftId=id();repository.insertDraft(draftId,inputId,ownerId,c,parseInstant(c.dueAt()),now);result.add(requireDraft(ownerId,draftId));}return List.copyOf(result);}
+    private static LocalDate referenceDate(LocalDate date, Instant now) {
+        return date != null ? date : now.atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate();
+    }
+
+    private List<DraftView> persistCandidates(String ownerId, String inputId, List<DraftCandidate> candidates,
+                                              String raw, LocalDate date, Instant now) {
+        List<DraftView> result = new ArrayList<>();
+        for (DraftCandidate draft : candidates) {
+            var c = AiNoticePolicy.draft(draft, raw, referenceDate(date,now), candidates.size() == 1);
+            String draftId = id();
+            repository.insertDraft(draftId, inputId, ownerId, c, parseInstant(c.dueAt()), now);
+            result.add(requireDraft(ownerId, draftId));
+        }
+        return result;
+    }
     private DraftView requireDraft(String ownerId,String id){return repository.findDraft(ownerId,id).orElseThrow(()->new TaskException("AI-DRAFT-404",HttpStatus.NOT_FOUND,"AI草稿不存在或无权访问"));}
     private SuggestionView requireSuggestion(String ownerId,String id){return repository.findSuggestion(ownerId,id).orElseThrow(()->new TaskException("AI-SUGGESTION-404",HttpStatus.NOT_FOUND,"AI建议不存在或无权访问"));}
     private static void validateDraft(String title,String requirement){if(title==null||title.isBlank()||title.trim().length()>100)throw bad("AI-DRAFT-TITLE","草稿标题需为1到100个字符");if(requirement!=null&&requirement.length()>2000)throw bad("AI-DRAFT-REQUIREMENT","草稿要求不能超过2000个字符");}
@@ -161,4 +209,5 @@ public class AiWorkflowService {
     private static void validateKey(String key){try{UUID.fromString(key);}catch(Exception e){throw bad("IDEMPOTENCY-KEY-INVALID","Idempotency-Key必须是UUID");}}
     private static TaskException bad(String code,String message){return new TaskException(code,HttpStatus.BAD_REQUEST,message);}
     private static TaskException conflict(String message){return new TaskException("AI-409",HttpStatus.CONFLICT,message);}
+    private record CurrentTarget(String type,String id,long version,Map<String,String> current){}
 }

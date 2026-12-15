@@ -1,3 +1,5 @@
+import { csrfHeaders } from './csrf'
+
 export interface Account {
   id: string
   username: string
@@ -21,6 +23,7 @@ export interface RegisterAccountInput {
   username: string
   password: string
   passwordConfirmation: string
+  adminInviteCode?: string
 }
 
 export interface LoginInput {
@@ -35,6 +38,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<ApiResponse<
     headers: {
       Accept: 'application/json',
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...csrfHeaders(init?.method),
       ...init?.headers,
     },
   })
@@ -76,7 +80,8 @@ export function resetPassword(input: {
   newPasswordConfirmation: string
 }) {
   return request<RecoveryCodeResult>('/api/v1/accounts/password-resets', {
-    method: 'POST', body: JSON.stringify(input),
+    method: 'POST',
+    body: JSON.stringify(input),
   })
 }
 
@@ -86,6 +91,39 @@ export function changePassword(input: {
   newPasswordConfirmation: string
 }) {
   return request<RecoveryCodeResult>('/api/v1/accounts/current/password', {
-    method: 'PUT', body: JSON.stringify(input),
+    method: 'PUT',
+    body: JSON.stringify(input),
   })
 }
+
+export interface EmailStatus {
+  enabled: boolean
+  demo: boolean
+  maskedEmail: string
+}
+export const emailStatus = () => request<EmailStatus>('/api/v1/accounts/current/email')
+export const sendBindingCode = (email: string, password: string) =>
+  request<{ sent: boolean }>('/api/v1/accounts/current/email/codes', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  })
+export const bindEmail = (email: string, code: string) =>
+  request<EmailStatus>('/api/v1/accounts/current/email', {
+    method: 'PUT',
+    body: JSON.stringify({ email, code }),
+  })
+export const sendResetCode = (username: string) =>
+  request<{ accepted: boolean }>('/api/v1/accounts/email-resets/codes', {
+    method: 'POST',
+    body: JSON.stringify({ username }),
+  })
+export const resetByEmail = (input: {
+  username: string
+  code: string
+  newPassword: string
+  newPasswordConfirmation: string
+}) =>
+  request<RecoveryCodeResult>('/api/v1/accounts/email-resets', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })

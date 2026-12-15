@@ -1,11 +1,14 @@
 package com.aicm.account.api;
 
+import com.aicm.audit.AuditLog;
+
 import com.aicm.account.application.AccountService;
 import com.aicm.account.application.AuthRateLimiter;
 import com.aicm.account.application.AuthenticationFailedException;
 import com.aicm.account.application.RecoveryFailedException;
 import com.aicm.account.application.RegistrationResult;
 import com.aicm.account.domain.Account;
+import com.aicm.governance.AdminInvitationService;
 import com.aicm.shared.api.ApiResponse;
 import com.aicm.shared.trace.TraceContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,13 +34,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 public class AccountController {
+    private final AuditLog auditLog;
 
     private final AccountService accountService;
+    private final AdminInvitationService invitations;
     private final AuthRateLimiter rateLimiter;
     private final HttpSessionSecurityContextRepository securityContextRepository =
             new HttpSessionSecurityContextRepository();
 
-    public AccountController(AccountService accountService, AuthRateLimiter rateLimiter) {
+    public AccountController(AccountService accountService, AuthRateLimiter rateLimiter,
+                             AdminInvitationService invitations, AuditLog auditLog) {
+        this.auditLog = auditLog;
+        this.invitations = invitations;
         this.accountService = accountService;
         this.rateLimiter = rateLimiter;
     }
@@ -45,8 +53,10 @@ public class AccountController {
     @PostMapping("/accounts")
     @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<RegisterAccountResponse> register(@Valid @RequestBody RegisterAccountRequest request) {
-        RegistrationResult result = accountService.register(
-                request.username(), request.password(), request.passwordConfirmation());
+        RegistrationResult result = request.adminInviteCode() == null
+                ? accountService.register(request.username(), request.password(), request.passwordConfirmation())
+                : invitations.register(request.username(), request.password(), request.passwordConfirmation(),
+                                       request.adminInviteCode());
         return ApiResponse.success(RegisterAccountResponse.from(result), TraceContext.current());
     }
 
@@ -60,8 +70,9 @@ public class AccountController {
         rateLimiter.check("LOGIN",request.username(),address);
         Account account;
         try { account=accountService.authenticate(request.username(), request.password()); }
-        catch (AuthenticationFailedException exception) { rateLimiter.failure("LOGIN",request.username(),address); throw exception; }
+        catch (AuthenticationFailedException exception) { auditLog.loginFailed(); rateLimiter.failure("LOGIN",request.username(),address); throw exception; }
         rateLimiter.success("LOGIN",request.username(),address);
+        auditLog.record(account.id(), "LOGIN", "ACCOUNT", account.id());
         AccountPrincipal principal = new AccountPrincipal(account.id(), account.username(), account.credentialVersion());
         Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
                 principal, null, List.of()
@@ -72,6 +83,7 @@ public class AccountController {
         securityContextRepository.saveContext(context, httpRequest, httpResponse);
         httpRequest.getSession().setMaxInactiveInterval(30*60);
         httpRequest.getSession().setAttribute("AUTH_ESTABLISHED_AT",System.currentTimeMillis());
+        httpRequest.getSession().removeAttribute("LAST_USER_REQUEST");
         return ApiResponse.success(AccountView.from(account), TraceContext.current());
     }
 
@@ -81,11 +93,13 @@ public class AccountController {
     }
 
     @DeleteMapping("/sessions/current")
-    ApiResponse<Map<String, Boolean>> logout(HttpServletRequest request) {
+    ApiResponse<Map<String, Boolean>> logout(HttpServletRequest request, Authentication authentication) {
+        String actor = ((AccountPrincipal) authentication.getPrincipal()).id();
         if (request.getSession(false) != null) {
             request.getSession(false).invalidate();
         }
         SecurityContextHolder.clearContext();
+        auditLog.record(actor, "LOGOUT", "ACCOUNT", actor);
         return ApiResponse.success(Map.of("loggedOut", true), TraceContext.current());
     }
 
@@ -98,6 +112,7 @@ public class AccountController {
         AccountPrincipal principal = (AccountPrincipal) authentication.getPrincipal();
         var result = accountService.changePassword(principal.id(), request.oldPassword(),
                 request.newPassword(), request.newPasswordConfirmation());
+        auditLog.record(principal.id(), "PASSWORD_CHANGED", "ACCOUNT", principal.id());
         if (httpRequest.getSession(false) != null) {
             httpRequest.getSession(false).invalidate();
         }

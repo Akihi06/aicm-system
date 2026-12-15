@@ -6,6 +6,7 @@ import com.aicm.shared.trace.TraceContext;
 import com.aicm.task.application.PrivateTaskService;
 import com.aicm.task.domain.ExecutionStatus;
 import com.aicm.task.domain.TaskSource;
+import com.aicm.task.infrastructure.TaskPageQuery;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -35,7 +36,10 @@ public class PrivateTaskController {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private final PrivateTaskService service;
 
-    public PrivateTaskController(PrivateTaskService service) {
+    private final TaskPageQuery pages;
+
+    public PrivateTaskController(PrivateTaskService service, TaskPageQuery pages) {
+        this.pages = pages;
         this.service = service;
     }
 
@@ -84,6 +88,11 @@ public class PrivateTaskController {
                 @RequestHeader("If-Match") long version,
                 @RequestParam(defaultValue = "false") boolean confirmed) {
         service.delete(user.id(), taskId, version, confirmed);
+    }
+
+    @PostMapping("/my-tasks/page")
+    ApiResponse<?> page(@AuthenticationPrincipal AccountPrincipal user, @Valid @RequestBody TaskPageQuery.Filter filter) {
+        return ok(pages.fetch(user.id(), filter));
     }
 
     @GetMapping("/my-tasks")

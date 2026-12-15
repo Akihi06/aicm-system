@@ -1,47 +1,539 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, watch, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
 import { usePrivateTasksStore } from '../stores/privateTasks'
-import type { MyTask } from '../api/privateTasks'
+import { privateDetail, type MyTask } from '../api/privateTasks'
 
+import { useRoute, onBeforeRouteLeave } from 'vue-router'
+import { confirmAction } from './confirmAction'
+import { agendaGroups, matchesView, views, type TaskView } from '../domain/taskFilters'
 const account = useAccountStore()
 const tasks = usePrivateTasksStore()
 const showCreate = ref(false)
+const deadlineError = ref('')
+watch(showCreate, () => { deadlineError.value = '' })
 const editing = ref<MyTask | null>(null)
 const form = reactive({ title: '', requirement: '', dueAt: '' })
-const filterOpen = ref(false)
+const source = ref('')
+const view = ref<TaskView>(tasks.filters.status ? 'all' : 'pending')
+const filterOpen = ref(Boolean(tasks.filters.status || tasks.filters.dueFrom || tasks.filters.dueTo))
+const now = ref(Date.now())
+const notice = ref('')
 const statusLabels = { NOT_STARTED: '未开始', IN_PROGRESS: '进行中', COMPLETED: '已完成' }
-const visibleCount = computed(() => tasks.items.length)
-
-onMounted(async () => { await account.restore(); if (account.account) await tasks.load() })
-function resetForm() { form.title = ''; form.requirement = ''; form.dueAt = '' }
-function openCreate() { editing.value = null; resetForm(); showCreate.value = true }
-function openEdit(task: MyTask) { editing.value = task; form.title = task.title; form.requirement = task.requirement || ''; form.dueAt = task.dueAt?.slice(0, 16) || ''; showCreate.value = true }
-async function submit() {
-  const dueAt = form.dueAt ? new Date(form.dueAt).toISOString() : undefined
-  if (editing.value) await tasks.update(editing.value, { title: form.title, requirement: form.requirement, clearRequirement: !form.requirement, dueAt, clearDueAt: !form.dueAt })
-  else await tasks.create({ title: form.title, requirement: form.requirement || undefined, dueAt })
-  showCreate.value = false; resetForm()
+const invalidDates = computed(() => tasks.filters.dueTo && tasks.filters.dueFrom > tasks.filters.dueTo)
+const counts = computed(() =>
+  Object.keys(views).map((key) => {
+    const id = key as TaskView
+    return {
+      id,
+      label: views[id],
+      total: tasks.pageInfo?.counts[id] ?? null,
+    }
+  }),
+)
+const route = useRoute()
+const sortOrder = ref('due')
+const undo = ref<MyTask>()
+const expanded = ref('')
+const menu = ref('')
+function closeOutside(event: Event) {
+  if (!(event.target instanceof Element && event.target.closest('.task-options'))) menu.value = ''
 }
-async function remove(task: MyTask) { if (window.confirm(`确定删除“${task.title}”吗？此操作不可撤销。`)) await tasks.remove(task) }
-function dateLabel(value?: string) { return value ? new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '无截止时间' }
+function dismissMenu(event: KeyboardEvent) {
+  if (!menu.value) return
+  menu.value = ''
+  ;(event.currentTarget as HTMLElement).querySelector('button')?.focus()
+}
+function toggleDone(task: MyTask, input: HTMLInputElement) {
+  const done = task.status === 'COMPLETED'
+  input.checked = done
+  if (done && undo.value?.id === task.id) return restore()
+  return setProgress(task, task.source === 'PRIVATE'
+    ? (done ? 0 : 100)
+    : (done ? 'NOT_STARTED' : 'COMPLETED'))
+}
+const stars = ref<string[]>([])
+const starKey = () => 'aicm-important-' + account.account?.id
+function star(task: MyTask) {
+  stars.value = stars.value.includes(task.id)
+    ? stars.value.filter((id) => id !== task.id)
+    : [...stars.value, task.id]
+  try {
+    localStorage.setItem(starKey(), JSON.stringify(stars.value))
+  } catch {
+    notice.value = '本次已标记，浏览器暂时无法保存偏好。'
+  }
+}
+const soon = computed(() => tasks.pageInfo?.counts.soon ?? 0)
+const nearest = computed(() => tasks.pageInfo?.nearest)
+const showSoon = ref(false)
+const page = computed(() => tasks.pageInfo?.page ?? 1)
+const pageSize = 20
+const total = computed(() => tasks.pageInfo?.total ?? 0)
+const pages = computed(() => Math.ceil(total.value / pageSize))
+const parameters = computed(() => ({
+  ...tasks.filters, dueFrom: tasks.filters.dueFrom || undefined, dueTo: tasks.filters.dueTo || undefined,
+  view: showSoon.value ? 'soon' : view.value, source: source.value, sort: sortOrder.value,
+  stars: sortOrder.value === 'important' ? [...stars.value] : [],
+}))
+let delay: number
+let mounted = false
+async function changePage(next: number, scroll = false) {
+  if (invalidDates.value || !mounted) return
+  if (tasks.loading) {
+    clearTimeout(delay)
+    delay = window.setTimeout(() => void changePage(next, scroll), 150)
+    return
+  }
+  menu.value = expanded.value = ''
+  tasks.query = { ...parameters.value, page: next, size: pageSize }
+  try {
+    await tasks.load()
+    if (scroll) document.querySelector('.task-views')?.scrollIntoView({ block: 'start' })
+  } catch { /* The store shows the error. */ }
+}
+watch(parameters, () => {
+  if (!mounted) return
+  clearTimeout(delay)
+  delay = window.setTimeout(() => void changePage(1), 180)
+}, { flush: 'sync' })
+function dueSoon() {
+  reset()
+  showSoon.value = true
+}
+function changeShared(task: MyTask, input: HTMLSelectElement) {
+  const next = input.value as MyTask['status']
+  input.value = task.status
+  void setProgress(task, next)
+}
+async function setProgress(task: MyTask, value: number | MyTask['status']) {
+  if (tasks.loading) return
+  await perform(
+    async () => {
+      if (typeof value === 'number') await tasks.progress(task, value)
+      else await tasks.sharedProgress(task, value, account.account!.id)
+      if (!tasks.error && (value === 100 || value === 'COMPLETED')) undo.value = task
+    },
+    task.title +
+      ' · ' +
+      (typeof value === 'number' ? '进度已更新至 ' + value + '%' : statusLabels[value]),
+  )
+}
+function dismissUndo() {
+  undo.value = undefined
+  notice.value = ''
+}
+async function restore() {
+  const old = undo.value
+  if (!old) return
+  const current: MyTask = { ...old, status: 'COMPLETED',
+    version: old.version == null ? undefined : old.version + 1 }
+  await setProgress(current, old.source === 'PRIVATE' ? old.progressPercent || 0 : old.status)
+}
+const visible = computed(() => tasks.items)
+const groups = computed(() =>
+  sortOrder.value === 'due'
+    ? agendaGroups(visible.value, now.value)
+    : [{ label: sortOrder.value === 'created' ? '最近创建' : '星标优先', rows: visible.value }],
+)
+const displayDate = (value: string, clock = false) =>
+  new Date(value).toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    ...(clock
+      ? { hour: '2-digit', minute: '2-digit' }
+      : {
+          month: '2-digit',
+          day: '2-digit',
+          year:
+            new Date(value).getFullYear() === new Date(now.value).getFullYear() ? undefined : 'numeric',
+        }),
+  })
+const filterCount = computed(
+  () =>
+    [source.value, tasks.filters.status, tasks.filters.dueFrom, tasks.filters.dueTo].filter(Boolean)
+      .length,
+)
+function reset() {
+  showSoon.value = false
+  view.value = 'all'
+  source.value = ''
+  Object.assign(tasks.filters, { keyword: '', status: '', dueFrom: '', dueTo: '' })
+}
+function chooseViewKeepStatus() {
+  showSoon.value = false
+  view.value = 'all'
+}
+function chooseView(id: TaskView) {
+  showSoon.value = false
+  view.value = id
+  tasks.filters.status = ''
+  notice.value = ''
+}
+let timer: number
+onBeforeRouteLeave(
+  () =>
+    !showCreate.value ||
+    (!form.title && !form.requirement && !form.dueAt) ||
+    confirmAction('离开事项编辑？', '未保存的内容会丢失。', '放弃编辑'),
+)
+onMounted(() => {
+  document.addEventListener('click', closeOutside)
+  document.addEventListener('focusin', closeOutside)
+  try {
+    const stored = JSON.parse(localStorage.getItem(starKey()) || '[]')
+    if (Array.isArray(stored))
+      stars.value = stored.filter(id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id))
+  } catch {}
+  if (route.query.view === 'pending') {
+    reset()
+    chooseView('pending')
+  }
+  if (route.query.create === '1') openCreate()
+  mounted = true
+  timer = window.setInterval(() => {
+    now.value = Date.now()
+    if (!document.hidden && !tasks.loading && !showCreate.value && !tasks.error)
+      void tasks.fetchPage(true).catch(() => undefined)
+  }, 30000)
+  if (account.account)
+    void changePage(1).then(async () => {
+      if (typeof route.query.edit !== 'string' || tasks.error || !mounted) return
+      try {
+        const task = await privateDetail(route.query.edit)
+        if (mounted) openEdit({ ...task, source: 'PRIVATE', deadlineState: 'ACTIVE' })
+      } catch { notice.value = '该事项已不可用。' }
+    })
+})
+onUnmounted(() => {
+  document.removeEventListener('click', closeOutside)
+  document.removeEventListener('focusin', closeOutside)
+  mounted = false
+  clearInterval(timer)
+  clearTimeout(delay)
+  tasks.revision++
+})
+async function perform(action: () => Promise<void>, success: string) {
+  if (tasks.loading) return
+  notice.value = ''
+  undo.value = undefined
+  try {
+    await action()
+    notice.value = success
+  } catch {
+    /* The store exposes the error in the active form or list. */
+  }
+}
+function progress(task: MyTask, input: HTMLInputElement) {
+  const value = Number(input.value)
+  input.value = String(task.progressPercent)
+  if (value !== task.progressPercent) void setProgress(task, value)
+}
+function resetForm() {
+  form.title = ''
+  form.requirement = ''
+  form.dueAt = ''
+}
+function openCreate() {
+  editing.value = null
+  resetForm()
+  showCreate.value = true
+}
+function openEdit(task: MyTask) {
+  menu.value = ''
+  editing.value = task
+  form.title = task.title
+  form.requirement = task.requirement || ''
+  form.dueAt = localMinute(task.dueAt)
+  showCreate.value = true
+}
+function localMinute(date?: string | null) {
+  return date
+    ? new Date(Date.parse(date) - new Date(date).getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16)
+    : ''
+}
+async function submit() {
+  if (!form.title) return
+  deadlineError.value = ''
+  await perform(
+    async () => {
+      const unchanged = editing.value && localMinute(editing.value.dueAt) === form.dueAt
+      const dueAt = unchanged ? editing.value?.dueAt ?? undefined
+        : form.dueAt ? new Date(form.dueAt).toISOString() : undefined
+      if (!unchanged && dueAt && Date.parse(dueAt) < Date.now()) {
+        deadlineError.value = '截止时间已过，请改为将来的时间或清空截止时间。'
+        throw new Error(deadlineError.value)
+      }
+      if (editing.value)
+        await tasks.update(editing.value, {
+          title: form.title,
+          requirement: form.requirement,
+          clearRequirement: !form.requirement,
+          dueAt,
+          clearDueAt: !form.dueAt,
+        })
+      else await tasks.create({ title: form.title, requirement: form.requirement || undefined, dueAt })
+      if (!editing.value) {
+        reset()
+        if (page.value > 1) void changePage(1)
+      }
+      showCreate.value = false
+      resetForm()
+    },
+    editing.value ? '事项已更新' : '已创建私人事项',
+  )
+}
+async function remove(task: MyTask) {
+  menu.value = ''
+  if (await confirmAction('删除私人事项？', '“' + task.title + '”将被永久删除。', '确认删除'))
+    await perform(() => tasks.remove(task), '已删除私人事项')
+}
+function dateLabel(value?: string) {
+  return value
+    ? new Date(value).toLocaleString('zh-CN', {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '无截止时间'
+}
 </script>
 
 <template>
   <main class="workspace-shell my-tasks-page">
-    <header class="workspace-topbar"><RouterLink class="workspace-brand" to="/">AICM</RouterLink><nav class="product-nav"><RouterLink class="active" to="/tasks">我的事项</RouterLink><RouterLink to="/collaboration">共享协作</RouterLink><RouterLink to="/ai">AI 助手</RouterLink><RouterLink to="/governance">举报与申诉</RouterLink></nav><div class="workspace-account"><span v-if="account.account">{{ account.account.username }}</span><button v-if="account.account" class="ghost-button" type="button" @click="account.logout">退出</button></div></header>
-    <p v-if="tasks.error" class="workspace-alert" role="alert">{{ tasks.error }}</p>
-    <section v-if="!account.account" class="workspace-login-state"><div><span class="empty-icon">↗</span><h1>登录后查看你的事项</h1><p>私人安排和团队分工会汇总在一个清单中。</p><RouterLink class="primary-link" to="/account">前往登录</RouterLink></div></section>
+    <p v-if="tasks.error && !showCreate" class="workspace-alert" role="alert">
+      {{ tasks.error }}
+      <button class="ghost-button" @click="perform(() => tasks.load(), '')">重新加载</button>
+    </p>
+    <section v-if="!account.account" class="workspace-login-state">
+      <div>
+        <span class="empty-icon">↗</span>
+        <h1>登录后查看你的事项</h1>
+        <p>私人安排和团队分工会汇总在一个清单中。</p>
+        <RouterLink class="primary-link" to="/account">前往登录</RouterLink>
+      </div>
+    </section>
     <template v-else>
-      <section class="tasks-hero"><div><p class="product-kicker">MY WORK</p><h1>我的事项</h1><p>把自己的安排和团队分工放在一起，今天该做什么一目了然。</p></div><button class="primary-button" type="button" @click="openCreate">＋ 新建私人事项</button></section>
-      <section class="task-summary-strip" aria-label="事项概览"><article><strong>{{ visibleCount }}</strong><span>当前显示</span></article><article><strong>{{ tasks.privateCount }}</strong><span>私人事项</span></article><article><strong>{{ tasks.sharedCount }}</strong><span>共享分工</span></article><article><strong>{{ tasks.completedCount }}</strong><span>已经完成</span></article></section>
+      <section class="tasks-hero">
+        <div>
+          <h1>我的事项</h1>
+        </div>
+        <div class="hero-actions">
+          <RouterLink class="ghost-button" to="/ai">智能录入</RouterLink
+          ><button class="primary-button" type="button" @click="openCreate">＋ 新建私人事项</button>
+        </div>
+      </section>
       <section class="tasks-content">
-        <div class="task-filter-bar"><label class="task-search"><span>⌕</span><input v-model="tasks.filters.keyword" placeholder="搜索标题或要求" @keyup.enter="tasks.load"></label><button class="ghost-button" type="button" @click="filterOpen = !filterOpen">筛选{{ filterOpen ? '收起' : '' }}</button><button class="primary-button compact" type="button" :disabled="tasks.loading" @click="tasks.load">查询</button></div>
-        <div v-if="filterOpen" class="task-filter-panel"><label>状态<select v-model="tasks.filters.status"><option value="">全部状态</option><option value="NOT_STARTED">未开始</option><option value="IN_PROGRESS">进行中</option><option value="COMPLETED">已完成</option></select></label><label>从<input v-model="tasks.filters.dueFrom" type="date"></label><label>到<input v-model="tasks.filters.dueTo" type="date"></label></div>
-        <div v-if="!tasks.loading && !tasks.items.length" class="task-empty"><div class="empty-illustration">✓</div><h3>当前没有符合条件的事项</h3><p>新建一项私人安排，或者到共享空间接受团队分工。</p><button type="button" @click="openCreate">新建事项</button></div>
-        <div v-else class="my-task-list"><article v-for="task in tasks.items" :key="`${task.source}-${task.id}`" class="my-task-row"><div class="task-source-mark" :class="task.source.toLowerCase()">{{ task.source === 'PRIVATE' ? '私' : '共' }}</div><div class="my-task-copy"><div><span class="task-status" :class="task.status.toLowerCase()">{{ statusLabels[task.status] }}</span><span v-if="task.deadlineState === 'OVERDUE'" class="deadline overdue">已逾期</span></div><h2>{{ task.title }}</h2><p>{{ task.requirement || '暂无补充要求' }}</p><footer><span>{{ task.source === 'PRIVATE' ? '私人事项' : task.spaceName }}</span><span>截止：{{ dateLabel(task.dueAt) }}</span></footer></div><div v-if="task.source === 'PRIVATE'" class="private-progress"><div><span>完成进度</span><strong>{{ task.progressPercent }}%</strong></div><input :value="task.progressPercent" type="range" min="0" max="100" step="10" :aria-label="`${task.title}进度`" @change="tasks.progress(task, Number(($event.target as HTMLInputElement).value))"><div class="row-actions"><button class="ghost-button" type="button" @click="openEdit(task)">编辑</button><button class="danger-text" type="button" @click="remove(task)">删除</button></div></div><div v-else class="shared-task-action"><RouterLink class="ghost-button" to="/collaboration">前往空间</RouterLink></div></article></div>
+        <div v-if="soon || showSoon" role="status" class="due-strip">
+          <div><strong>{{ soon }} 项将在 24 小时内截止</strong><span v-if="nearest"
+            >　最近截止 · {{ dateLabel(nearest.dueAt) }}　{{ nearest.title }}</span></div>
+          <button class="ghost-button" @click="showSoon ? reset() : dueSoon()">
+            {{ showSoon ? '返回全部' : '查看临期' }}
+          </button>
+        </div>
+        <nav class="task-views" aria-label="按进度和截止时间查看">
+          <button
+            v-for="tab in counts"
+            :key="tab.id"
+            :aria-pressed="!showSoon && view === tab.id"
+            @click="chooseView(tab.id)"
+          >
+            {{ tab.label }}
+            <span :class="{ late: tab.id === 'overdue' && (tab.total ?? 0) > 0 }">{{ tab.total ?? '—' }}</span>
+          </button>
+        </nav>
+        <div class="task-filter-bar">
+          <label class="task-search"
+            ><input
+              type="search"
+              aria-label="搜索事项"
+              v-model="tasks.filters.keyword"
+              placeholder="搜索标题、要求或空间"
+          /></label>
+          <select class="compact-select" aria-label="事项排序" v-model="sortOrder">
+            <option value="due">截止时间优先</option>
+            <option value="created">最近创建优先</option>
+            <option value="important">星标优先</option>
+          </select>
+          <button
+            class="ghost-button"
+            type="button"
+            :aria-expanded="filterOpen"
+            @click="filterOpen = !filterOpen"
+          >
+            {{ filterOpen ? '收起筛选' : '筛选' }}{{ filterCount ? ' (' + filterCount + ')' : '' }}
+          </button>
+          <button
+            class="ghost-button"
+            v-if="showSoon || filterCount || tasks.filters.keyword"
+            @click="reset"
+          >
+            重置
+          </button>
+        </div>
+        <div v-if="filterOpen" class="task-filter-panel">
+          <label
+            >来源<select v-model="source">
+              <option value="">全部来源</option>
+              <option value="PRIVATE">私人事项</option>
+              <option value="SHARED">共享分工</option>
+            </select></label
+          >
+          <label
+            >状态<select v-model="tasks.filters.status" @change="chooseViewKeepStatus()">
+              <option value="">全部状态</option>
+              <option value="NOT_STARTED">未开始</option>
+              <option value="IN_PROGRESS">进行中</option>
+              <option value="COMPLETED">已完成</option>
+            </select></label
+          >
+          <label>截止日期从<input v-model="tasks.filters.dueFrom" type="date" /></label
+          ><label>至<input v-model="tasks.filters.dueTo" type="date" /></label>
+        </div>
+        <p v-if="notice" class="saved-note" :class="{ 'undo-bar': !!undo }" role="status">
+          {{ notice }} <button v-if="undo" class="ghost-button" @click="restore">撤销完成</button
+          ><button v-if="undo" class="ghost-button" aria-label="关闭完成提示" @click="dismissUndo">
+            ×
+          </button>
+        </p>
+        <p v-if="invalidDates" class="workspace-alert" role="alert">结束日期不能早于开始日期。</p>
+        <p v-else-if="tasks.loading && !tasks.items.length" role="status">正在加载事项…</p>
+        <div v-else-if="!visible.length && !tasks.error" class="task-empty">
+          <template v-if="tasks.pageInfo?.counts.all"
+            ><h3>当前条件下没有事项</h3>
+            <button @click="reset">查看全部事项</button></template
+          >
+          <template v-else
+            ><h3>还没有事项</h3>
+            <p>新建一项私人安排，或到共享空间接受邀请。</p>
+            <RouterLink to="/collaboration">查看共享空间</RouterLink></template
+          >
+        </div>
+        <div v-else class="my-task-list">
+          <template v-for="group in groups" :key="group.label">
+            <h2 class="agenda-title" :class="{ late: group.label === '已逾期' }">
+              {{ group.label }}<small>{{ pages > 1 ? '本页 ' : '' }}{{ group.rows.length }} 项</small>
+            </h2>
+            <article v-for="task in group.rows" :key="`${task.source}-${task.id}`" class="my-task-row">
+              <label class="done-check" :title="task.status === 'COMPLETED' ? (undo?.id === task.id ? '恢复原进度' : '重置为未开始') : '标记完成'">
+                <input type="checkbox" :checked="task.status === 'COMPLETED'" :disabled="tasks.loading"
+                  :aria-label="(task.status === 'COMPLETED' ? (undo?.id === task.id ? '恢复原进度 ' : '重置为未开始 ') : '完成 ') + task.title"
+                  @change="toggleDone(task, $event.target as HTMLInputElement)" />
+              </label>
+              <div class="my-task-copy">
+                <h3>
+                  <button class="task-title" v-if="task.source === 'PRIVATE'"
+                    :aria-expanded="expanded === task.id" @click="expanded = expanded === task.id ? '' : task.id"
+                    >{{ task.title }}</button>
+                  <RouterLink v-else class="task-title"
+                    :to="{ path: '/collaboration', query: { space: task.spaceId, task: task.id } }"
+                    >{{ task.title }}</RouterLink>
+                  <button type="button" class="star-item" title="星标保存在本机浏览器"
+                    :aria-label="'星标 ' + task.title" :aria-pressed="stars.includes(task.id)"
+                    @click="star(task)">{{ stars.includes(task.id) ? '★' : '☆' }}</button>
+                </h3>
+                <footer>
+                  <time v-if="task.dueAt" :class="{ late: matchesView(task, 'overdue', now) }"
+                    :datetime="task.dueAt">{{ displayDate(task.dueAt) }} {{ displayDate(task.dueAt, true) }} 截止</time>
+                  <span v-else>无截止时间</span>
+                  <span>{{ task.source === 'PRIVATE' ? '私人事项' : task.spaceName }}</span>
+                  <span v-if="matchesView(task, 'overdue', now) && sortOrder !== 'due'" class="late">已逾期</span>
+                  <span v-else-if="task.deadlineState === 'DUE_SOON'" class="near-due">24 小时内截止</span>
+                </footer>
+              </div>
+              <div v-if="task.source === 'PRIVATE'" class="private-progress">
+                <div>
+                  <span>{{ statusLabels[task.status] }}</span
+                  ><strong>{{ task.progressPercent }}%</strong>
+                </div>
+                <input
+                  :value="task.progressPercent"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="10"
+                  :aria-label="`${task.title}进度`"
+                  :disabled="tasks.loading"
+                  @change="progress(task, $event.target as HTMLInputElement)"
+                />
+              </div>
+              <div v-else class="shared-task-action">
+                <select
+                  class="compact-select"
+                  :aria-label="task.title + ' · 我的进度'"
+                  :value="task.status"
+                  :disabled="tasks.loading"
+                  @change="changeShared(task, $event.target as HTMLSelectElement)"
+                >
+                  <option v-for="(label, key) in statusLabels" :value="key" :key="key">
+                    {{ label }}
+                  </option>
+                </select>
+              </div>
+              <div v-if="task.source === 'PRIVATE'" class="task-options" @keydown.esc="dismissMenu">
+                <button class="more-toggle" :aria-label="'更多操作 ' + task.title" :aria-expanded="menu === task.id"
+                  title="更多操作" @click="menu = menu === task.id ? '' : task.id">•••</button>
+                <div v-if="menu === task.id" class="option-list">
+                  <button @click="openEdit(task)">编辑事项</button>
+                  <RouterLink :to="{ path: '/ai', query: { target: 'PRIVATE:' + task.id } }">智能更新</RouterLink>
+                  <button class="danger-text" @click="remove(task)">删除事项</button>
+                </div>
+              </div>
+              <RouterLink v-else class="open-shared" :aria-label="'查看分工 ' + task.title"
+                :to="{ path: '/collaboration', query: { space: task.spaceId, task: task.id } }">查看分工</RouterLink>
+              <div v-if="task.source === 'PRIVATE' && expanded === task.id" class="task-extra">
+                <p>{{ task.requirement || '没有补充要求。' }}</p>
+                <button @click="openEdit(task)">编辑事项</button>
+                <RouterLink :to="{ path: '/ai', query: { target: 'PRIVATE:' + task.id } }">智能更新</RouterLink>
+              </div>
+            </article></template
+          >
+        </div>
+        <nav v-if="pages > 1 && !invalidDates" class="task-pager" aria-label="事项分页">
+          <span>共 {{ total }} 项</span>
+          <button class="ghost-button" :disabled="tasks.loading || page <= 1" @click="changePage(page - 1, true)">上一页</button>
+          <span aria-live="polite">{{ page }} / {{ pages }}</span>
+          <button class="ghost-button" :disabled="tasks.loading || page >= pages" @click="changePage(page + 1, true)">下一页</button>
+        </nav>
       </section>
     </template>
-    <div v-if="showCreate" class="modal-backdrop" @click.self="showCreate = false"><section class="workspace-modal" role="dialog" aria-modal="true"><header><div><span class="section-label">私人事项</span><h2>{{ editing ? '编辑事项' : '新建事项' }}</h2></div><button class="icon-button" type="button" @click="showCreate = false">×</button></header><form @submit.prevent="submit"><label>标题<input v-model.trim="form.title" required maxlength="100" placeholder="需要完成什么？"></label><label>要求<textarea v-model.trim="form.requirement" maxlength="2000" placeholder="补充交付标准、资料或注意事项"></textarea></label><label>截止时间<input v-model="form.dueAt" type="datetime-local"></label><footer><button class="ghost-button" type="button" @click="showCreate = false">取消</button><button class="primary-button" :disabled="tasks.loading">{{ editing ? '保存修改' : '创建事项' }}</button></footer></form></section></div>
+    <div v-if="showCreate" class="modal-backdrop" @keydown.esc="!tasks.loading && (showCreate = false)">
+      <section class="workspace-modal" role="dialog" aria-modal="true">
+        <header>
+          <div>
+            <span class="section-label">私人事项</span>
+            <h2>{{ editing ? '编辑事项' : '新建事项' }}</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="关闭" @click="showCreate = false">×</button>
+        </header>
+        <form @submit.prevent="submit">
+          <p v-if="deadlineError || tasks.error" role="alert" class="workspace-alert">{{ deadlineError || tasks.error }}</p>
+          <label
+            >标题<input
+              v-model.trim="form.title"
+              required
+              maxlength="100"
+              placeholder="需要完成什么？" /></label
+          ><label
+            >要求<textarea
+              v-model.trim="form.requirement"
+              maxlength="2000"
+              placeholder="补充交付标准、资料或注意事项"
+            ></textarea></label
+          ><label>截止时间<input v-model="form.dueAt" type="datetime-local" @input="deadlineError = ''" /></label>
+          <footer>
+            <button class="ghost-button" type="button" @click="showCreate = false">取消</button
+            ><button class="primary-button" :disabled="tasks.loading || !form.title">
+              {{ editing ? '保存修改' : '创建事项' }}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </div>
   </main>
 </template>
+<style scoped>
+.task-pager { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:12px; padding:20px 0; color:var(--muted); font-size:14px; }
+</style>

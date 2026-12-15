@@ -18,10 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AccountService {
-    private static final int MIN_PASSWORD_LENGTH = 15;
+    private static final int MIN_PASSWORD_LENGTH = 8;
     private static final int MAX_PASSWORD_LENGTH = 64;
     private static final Set<String> COMMON_PASSWORDS = Set.of(
-            "123456789012345", "passwordpassword", "qwertyuiopasdfg", "111111111111111"
+            "12345678", "123456789", "1234567890", "123456789012345",
+            "00000000", "11111111", "password", "password1", "password123", "qwertyui", "qwerty123",
+            "abcd1234", "abc12345", "a1234567", "admin123", "passwordpassword", "qwertyuiopasdfg", "111111111111111"
     );
 
     private final AccountRepository accountRepository;
@@ -109,6 +111,14 @@ public class AccountService {
                 .orElse(false);
     }
 
+    // Called only after EmailRecoveryService has consumed a matching challenge under the account lock.
+    CredentialChangeResult resetVerifiedEmail(String accountId, long version, String password, String confirmation) {
+        validatePassword(password, confirmation);
+        Account account = activeAccount(accountId);
+        if (account.credentialVersion() != version) throw new CredentialUpdateConflictException();
+        return replaceCredentials(account, password);
+    }
+
     private CredentialChangeResult replaceCredentials(Account account, String newPassword) {
         String recoveryCode = newRecoveryCode();
         boolean updated = accountRepository.updateCredentials(account.id(), account.credentialVersion(),
@@ -133,15 +143,15 @@ public class AccountService {
         return recoveryCode.replace(" ", "").replace("-", "").toLowerCase(Locale.ROOT);
     }
 
-    private static void validatePassword(String password, String confirmation) {
+    static void validatePassword(String password, String confirmation) {
         if (!password.equals(confirmation)) {
             throw new PasswordPolicyException("两次输入的密码不一致");
         }
         int length = password.codePointCount(0, password.length());
         if (length < MIN_PASSWORD_LENGTH || length > MAX_PASSWORD_LENGTH) {
-            throw new PasswordPolicyException("密码长度必须为 15 至 64 个字符");
+            throw new PasswordPolicyException("密码长度必须为 " + MIN_PASSWORD_LENGTH + " 至 " + MAX_PASSWORD_LENGTH + " 个字符");
         }
-        if (COMMON_PASSWORDS.contains(password.toLowerCase(Locale.ROOT))) {
+        if (password.isBlank() || COMMON_PASSWORDS.contains(password.toLowerCase(Locale.ROOT))) {
             throw new PasswordPolicyException("密码过于常见，请更换后重试");
         }
     }

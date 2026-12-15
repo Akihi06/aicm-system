@@ -1,10 +1,320 @@
 <script setup lang="ts">
-import{computed,onMounted,reactive,ref}from'vue';import{useAccountStore}from'../stores/account';import{useCollaborationStore}from'../stores/collaboration';import*as gov from'../api/governance';import type{Action,Appeal,Report}from'../api/governance'
-const account=useAccountStore(),collaboration=useCollaborationStore();const admin=ref(false),tab=ref<'REPORTS'|'ACTIONS'|'ADMIN'>('REPORTS'),reports=ref<Report[]>([]),actions=ref<Action[]>([]),pending=ref<Report[]>([]),appeals=ref<Appeal[]>([]),loading=ref(false),error=ref(''),message=ref(''),attachment=ref<File|null>(null);const form=reactive({spaceId:'',targetType:'SPACE',targetId:'',category:'OTHER',description:'',expectedAction:'NONE'});const targetOptions=computed(()=>{if(!collaboration.current)return[];if(form.targetType==='SPACE')return[{id:collaboration.current.space.id,label:collaboration.current.space.name}];if(form.targetType==='MEMBER')return collaboration.current.members.map(m=>({id:m.userId,label:m.username}));if(form.targetType==='TASK')return collaboration.tasks.map(t=>({id:t.task.id,label:t.task.title}));return[]})
-onMounted(async()=>{await account.restore();if(account.account){const role=await gov.getRole();admin.value=role.systemAdmin;if(!admin.value)await collaboration.load();else tab.value='ADMIN';await reload()}});async function run(a:()=>Promise<void>){loading.value=true;error.value='';message.value='';try{await a()}catch(e){error.value=e instanceof Error?e.message:'治理请求失败'}finally{loading.value=false}}async function reload(){await Promise.all([gov.listMyReports().then(v=>reports.value=v),gov.listMyActions().then(v=>actions.value=v),admin.value?gov.listPendingReports().then(v=>pending.value=v):Promise.resolve(),admin.value?gov.listPendingAppeals().then(v=>appeals.value=v):Promise.resolve()])}async function selectSpace(){form.targetId='';if(form.spaceId)await collaboration.openSpace(form.spaceId);if(form.targetType==='SPACE')form.targetId=form.spaceId}function changeType(){form.targetId=form.targetType==='SPACE'?form.spaceId:''}function chooseFile(e:Event){attachment.value=(e.target as HTMLInputElement).files?.[0]||null}
-async function submit(){await run(async()=>{await gov.submitReport(form,attachment.value);message.value='举报已受理，优先级由系统计算';form.description='';attachment.value=null;await reload()})}async function appeal(a:Action){const reason=prompt('请输入申诉理由（10—1000字）。原处置在复核期间继续生效。');if(reason)await run(async()=>{await gov.submitAppeal(a.action_id,reason);message.value='申诉已提交，等待非原审核人复核';await reload()})}async function review(r:Report,decision:'APPROVE'|'REJECT'){const reason=prompt('填写必填审核理由');if(!reason)return;let action='NO_ACTION';if(decision==='APPROVE')action=prompt('实际处置：HIDE_CONTENT / REMOVE_MEMBER / CLOSE_SPACE / NO_ACTION','HIDE_CONTENT')||'NO_ACTION';await run(async()=>{await gov.reviewReport(r.report_id,{decision,action,reason});message.value='审核结果已提交';await reload()})}async function reviewA(a:Appeal,decision:'UPHOLD'|'ADJUST'|'REVOKE'){const reason=prompt('填写复核理由');if(reason)await run(async()=>{await gov.reviewAppeal(a.appeal_id,decision,reason);message.value='申诉复核已提交';await reload()})}
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAccountStore } from '../stores/account'
+import * as spaceApi from '../api/collaboration'
+import * as gov from '../api/governance'
+
+const route = useRoute()
+const auth = useAccountStore()
+const actionsTab = ref(route.query.tab === 'actions')
+const reports = ref<gov.Report[]>([]),
+  actions = ref<gov.Action[]>([])
+const spaces = ref<spaceApi.Space[]>([]),
+  previous = ref<Awaited<ReturnType<typeof gov.recentSpaces>>>([])
+const options = ref<{ id: string; label: string }[]>([])
+const form = reactive({
+  spaceId: '',
+  targetType: 'SPACE',
+  targetId: '',
+  description: '',
+  category: 'OTHER',
+  expectedAction: 'NONE',
+})
+const past = computed(() => previous.value.some((s) => s.space_id === form.spaceId))
+const attachment = ref<File | null>(null),
+  appealFile = ref<File | null>(null)
+const active = ref(''),
+  reason = ref(''),
+  message = ref(''),
+  error = ref(''),
+  busy = ref(false)
+const names: Record<string, string> = {
+  ILLEGAL: '违法违规',
+  HARASSMENT: '骚扰攻击',
+  FALSE_INFORMATION: '不实信息',
+  OTHER: '其他',
+  SPACE: '空间',
+  TASK: '共享事项',
+  MEMBER: '成员',
+  COMMENT: '评论',
+  PENDING: '待处理',
+  REJECTED: '已驳回',
+  APPROVED: '已通过',
+  ACTIVE: '已生效',
+  REVOKED: '已撤销',
+  UPHELD: '已维持',
+  ADJUSTED: '已调整',
+  HIDE_CONTENT: '屏蔽内容',
+  REMOVE_MEMBER: '移出成员',
+  CLOSE_SPACE: '关闭空间',
+  RESTRICT_REPORTING: '限制举报',
+  NO_ACTION: '不进一步处置',
+  NONE: '未处置',
+}
+const file = (e: Event) => (e.target as HTMLInputElement).files?.[0] || null
+async function run(fn: () => Promise<void>) {
+  busy.value = true
+  error.value = message.value = ''
+  try {
+    await fn()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '请求失败'
+  } finally {
+    busy.value = false
+  }
+}
+async function reload() {
+  reports.value = await gov.listMyReports()
+  actions.value = await gov.listMyActions()
+}
+async function targets() {
+  const { spaceId, targetType } = form
+  form.expectedAction = 'NONE'
+  form.targetId = ''
+  options.value = []
+  if (!spaceId) return
+  if (targetType === 'SPACE') {
+    form.targetId = spaceId
+    return
+  }
+  if (past.value) {
+    const historical = await gov.recentTargets(spaceId)
+    if (form.spaceId === spaceId && form.targetType === targetType)
+      options.value = historical.filter((x) => x.kind === targetType)
+    return
+  }
+  let next: { id: string; label: string }[]
+  if (targetType === 'MEMBER') {
+    const { members } = await spaceApi.getSpace(spaceId)
+    next = members
+      .filter((m) => m.userId !== auth.account?.id)
+      .map((m) => ({ id: m.userId, label: m.username }))
+  } else {
+    const tasks = await spaceApi.listTasks(spaceId)
+    if (targetType === 'TASK')
+      next = tasks
+        .filter((t) => t.task.creatorId !== auth.account?.id)
+        .map((t) => ({ id: t.task.id, label: t.task.title }))
+    else
+      next = (
+        await Promise.all(
+          tasks.map(async (t) =>
+            (await spaceApi.listComments(t.task.id))
+              .filter((c) => c.authorId !== auth.account?.id)
+              .map((c) => ({
+                id: c.id,
+                label: t.task.title + ' · ' + c.authorUsername + ' · ' + c.content.slice(0, 50),
+              })),
+          ),
+        )
+      ).flat()
+  }
+  if (form.spaceId === spaceId && form.targetType === targetType) options.value = next
+}
+onMounted(() =>
+  run(async () => {
+    spaces.value = await spaceApi.listSpaces()
+    previous.value = await gov.recentSpaces()
+    await reload()
+    if (route.query.record) {
+      await nextTick()
+      const target = document.querySelector<HTMLElement>('.desk-row.highlight-record')
+      if (target) target.scrollIntoView({ block: 'center' })
+      else message.value = '这条记录已不可用，请查看最新处理结果。'
+    }
+    if (spaces.value.some((s) => s.id === route.query.space)) {
+      form.spaceId = String(route.query.space)
+      await targets()
+    }
+  }),
+)
+function report(e: Event) {
+  const element = e.target as HTMLFormElement
+  return run(async () => {
+    await gov.submitReport(form, attachment.value)
+    form.description = ''
+    attachment.value = null
+    const input = element.querySelector('input[type=file]') as HTMLInputElement
+    input.value = ''
+    message.value = '举报已受理，可在“我的举报”查看进度。'
+    try {
+      await reload()
+    } catch {
+      error.value = '提交成功，记录未能刷新。请重新打开页面，无需再次提交。'
+    }
+  })
+}
+function appeal() {
+  return run(async () => {
+    await gov.submitAppeal(active.value, reason.value, appealFile.value)
+    active.value = ''
+    message.value = '申诉已提交，由另一位管理员复核。'
+    try {
+      await reload()
+    } catch {
+      error.value = '提交成功，记录未能刷新。请重新打开页面，无需再次提交。'
+    }
+  })
+}
+function startAppeal(id: string) {
+  active.value = id
+  reason.value = ''
+  appealFile.value = null
+}
 </script>
-<template><main class="workspace-shell governance-page"><header class="workspace-topbar"><RouterLink class="workspace-brand" to="/">AICM</RouterLink><nav class="product-nav"><RouterLink to="/tasks">我的事项</RouterLink><RouterLink to="/collaboration">共享协作</RouterLink><RouterLink to="/ai">AI 助手</RouterLink><RouterLink class="active" to="/governance">举报与申诉</RouterLink></nav><div class="workspace-account"><span>{{account.account?.username}}</span></div></header><section v-if="!account.account" class="workspace-login-state"><div><h1>登录后使用举报与申诉</h1><RouterLink class="primary-link" to="/account">前往登录</RouterLink></div></section><template v-else><section class="governance-hero"><div><p class="product-kicker">TRUST & SAFETY</p><h1>举报、处置与申诉</h1><p>空间管理员仍是普通成员；举报由独立系统管理员处理，举报人身份不会向空间成员公开。</p></div><span v-if="admin" class="admin-badge">系统管理员</span></section><p v-if="error" class="workspace-alert">{{error}}</p><div v-if="message" class="ai-message">{{message}}</div><div class="governance-tabs"><button :class="{active:tab==='REPORTS'}" @click="tab='REPORTS'">我的举报</button><button :class="{active:tab==='ACTIONS'}" @click="tab='ACTIONS'">我的处置与申诉</button><button v-if="admin" :class="{active:tab==='ADMIN'}" @click="tab='ADMIN'">管理员审核</button></div>
-<section v-if="tab==='REPORTS'" class="governance-grid"><article class="governance-form"><span class="section-label">提交举报</span><h2>固定证据，交由平台审核</h2><form @submit.prevent="submit"><label>共享空间<select v-model="form.spaceId" required @change="selectSpace"><option value="">选择空间</option><option v-for="s in collaboration.spaces" :key="s.id" :value="s.id">{{s.name}}</option></select></label><div class="form-grid"><label>对象类型<select v-model="form.targetType" @change="changeType"><option value="SPACE">整个空间</option><option value="MEMBER">空间成员</option><option value="TASK">共享事项</option></select></label><label>具体对象<select v-model="form.targetId" required><option value="">请选择</option><option v-for="t in targetOptions" :key="t.id" :value="t.id">{{t.label}}</option></select></label></div><div class="form-grid"><label>举报类别<select v-model="form.category"><option value="ILLEGAL">违法违规</option><option value="HARASSMENT">骚扰攻击</option><option value="FALSE_INFORMATION">虚假信息</option><option value="OTHER">其他</option></select></label><label>期望处理（仅供参考）<select v-model="form.expectedAction"><option value="NONE">无特别期望</option><option value="HIDE_CONTENT">屏蔽内容</option><option value="REMOVE_MEMBER">处理违规成员</option><option value="CLOSE_SPACE">关闭空间</option></select></label></div><label>举报说明<textarea v-model.trim="form.description" required minlength="10" maxlength="1000"></textarea></label><label>可选截图<input accept="image/png,image/jpeg" type="file" @change="chooseFile"></label><p>紧急等级由系统计算；提交举报不会自动限制被举报对象。</p><button class="primary-button" :disabled="loading">提交举报</button></form></article><article class="case-list"><header><div><span class="section-label">处理进度</span><h2>我的举报</h2></div><span>{{reports.length}} 条</span></header><div v-if="!reports.length" class="ai-empty">暂无举报记录</div><section v-for="r in reports" :key="r.report_id" class="case-row"><div><span class="priority" :class="r.priority.toLowerCase()">{{r.priority==='URGENT'?'紧急':'普通'}}</span><strong>{{r.target_type}} · {{r.category}}</strong></div><p>状态：{{r.report_status}}<template v-if="r.actual_action"> · 实际处置：{{r.actual_action}}</template></p><small>{{new Date(r.created_at).toLocaleString()}}</small></section></article></section>
-<section v-if="tab==='ACTIONS'" class="single-panel"><header><div><span class="section-label">受影响方</span><h2>我的平台处置与申诉</h2></div></header><div v-if="!actions.length" class="ai-empty">当前没有针对你的平台处置</div><article v-for="a in actions" :key="a.action_id" class="case-row"><div><strong>{{a.action_type}}</strong><span>{{a.action_status}}</span></div><p>{{a.result_text}}</p><p v-if="a.appeal_status">申诉状态：{{a.appeal_status}} · {{a.recovery_result}}</p><button v-else class="ghost-button" @click="appeal(a)">7天内提出申诉</button></article></section>
-<section v-if="tab==='ADMIN'&&admin" class="admin-columns"><article class="single-panel"><h2>待审核举报</h2><div v-if="!pending.length" class="ai-empty">暂无待审核举报</div><section v-for="r in pending" :key="r.report_id" class="case-row"><div><span class="priority" :class="r.priority.toLowerCase()">{{r.priority}}</span><strong>{{r.target_type}} · 同目标 {{r.same_target_count}} 条</strong></div><p>{{r.description_text}}</p><details><summary>证据快照</summary><pre>{{r.evidence_snapshot_json}}</pre></details><div><button class="ghost-button" @click="review(r,'REJECT')">驳回</button><button class="primary-button compact" @click="review(r,'APPROVE')">通过并处置</button></div></section></article><article class="single-panel"><h2>待复核申诉</h2><div v-if="!appeals.length" class="ai-empty">暂无待复核申诉</div><section v-for="a in appeals" :key="a.appeal_id" class="case-row"><strong>{{a.action_type}}</strong><p>{{a.reason_text}}</p><div><button @click="reviewA(a,'UPHOLD')">维持</button><button @click="reviewA(a,'ADJUST')">调整</button><button @click="reviewA(a,'REVOKE')">撤销</button></div></section></article></section></template></main></template>
+
+<template>
+  <main class="desk">
+    <div class="page-line">
+      <h1>举报与申诉</h1>
+      <div class="switcher">
+        <button :aria-pressed="!actionsTab" @click="actionsTab = false">我的举报</button
+        ><button :aria-pressed="actionsTab" @click="actionsTab = true">处置与申诉</button>
+      </div>
+    </div>
+    <p v-if="busy" role="status">处理中…</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="message" role="status">{{ message }}</p>
+    <div v-if="!actionsTab" class="report-grid">
+      <article class="governance-form">
+        <h2>提交举报</h2>
+        <form @submit.prevent="report">
+          <label
+            >相关空间<select required v-model="form.spaceId" @change="run(targets)">
+              <option value="">请选择空间</option>
+              <option v-for="s in spaces" :key="s.id" :value="s.id">{{ s.name }}</option>
+              <option v-for="s in previous" :key="s.space_id" :value="s.space_id">
+                {{ s.name }}（已离开）
+              </option>
+            </select></label
+          >
+          <label
+            >举报对象<select v-model="form.targetType" @change="run(targets)">
+              <option value="SPACE">整个空间</option>
+              <option value="MEMBER">成员</option>
+              <option value="TASK">共享事项</option>
+              <option value="COMMENT">评论</option>
+            </select></label
+          >
+          <template v-if="form.targetType !== 'SPACE'">
+            <small v-if="past"
+              >仅列出离开前可核对的相关对象。若找不到，可选择整个空间并在说明中注明详情。</small
+            >
+            <label
+              >具体对象<select required v-model="form.targetId">
+                <option value="">请选择</option>
+                <option v-for="o in options" :value="o.id" :key="o.id">{{ o.label }}</option>
+              </select></label
+            >
+          </template>
+          <label
+            >类别<select v-model="form.category">
+              <option value="ILLEGAL">违法违规</option>
+              <option value="HARASSMENT">骚扰攻击</option>
+              <option value="FALSE_INFORMATION">不实信息</option>
+              <option value="OTHER">其他</option>
+            </select></label
+          >
+          <label
+            >期望处理<select v-model="form.expectedAction">
+              <option value="NONE">无特别期望</option>
+              <option v-if="['TASK', 'COMMENT'].includes(form.targetType)" value="HIDE_CONTENT">
+                屏蔽内容
+              </option>
+              <option v-if="form.targetType === 'MEMBER'" value="REMOVE_MEMBER">移出成员</option>
+              <option value="CLOSE_SPACE">关闭空间</option>
+            </select></label
+          >
+          <label
+            >说明（10 至 1000 字）<textarea
+              required
+              minlength="10"
+              maxlength="1000"
+              v-model.trim="form.description"
+            />
+          </label>
+          <label
+            >补充截图（可选）<input
+              type="file"
+              accept="image/png,image/jpeg"
+              @change="attachment = file($event)"
+          /></label>
+          <button class="primary-button" :disabled="busy || !form.targetId">提交举报</button>
+        </form>
+      </article>
+      <div>
+        <h2>我的举报</h2>
+        <p v-if="!busy && !error && !reports.length">暂无举报记录</p>
+        <article
+          v-for="r in reports"
+          :key="r.report_id"
+          class="desk-row"
+          :class="{ 'highlight-record': route.query.record === r.report_id }"
+        >
+          <header>
+            <strong>{{ r.space_name || '原空间' }} · {{ names[r.target_type] }}</strong
+            >{{ names[r.report_status] }}<time>{{ new Date(r.created_at).toLocaleString('zh-CN') }}</time>
+          </header>
+          <p>{{ r.description_text }}</p>
+          <small>{{ names[r.category] }}　举报编号 {{ r.report_id.slice(0, 8) }}</small>
+          <p v-if="r.reviewed_at">处理时间　{{ new Date(r.reviewed_at).toLocaleString('zh-CN') }}</p>
+          <p v-if="r.actual_action || r.review_reason">
+            {{ r.actual_action && names[r.actual_action] }}　{{ r.review_reason }}
+          </p>
+        </article>
+      </div>
+    </div>
+    <template v-else>
+      <p v-if="!busy && !error && !actions.length">暂无针对你的平台处置。</p>
+      <article
+        class="desk-row"
+        v-for="a in actions"
+        :key="a.action_id"
+        :class="{
+          'highlight-record':
+            route.query.record &&
+            (route.query.record === a.action_id || route.query.record === a.appeal_id),
+        }"
+      >
+        <header>
+          <strong>{{ names[a.action_type] }}</strong
+          >{{ names[a.action_status] }}<time>{{ new Date(a.created_at).toLocaleString() }}</time>
+        </header>
+        <p>
+          {{ a.space_name || '原空间' }} · {{ names[a.target_type] }}　举报编号
+          {{ a.report_id.slice(0, 8) }}
+        </p>
+        <p>原处置　{{ a.result_text }}</p>
+        <p v-if="a.appeal_reason">复核理由　{{ a.appeal_reason }}</p>
+        <p v-if="a.appeal_status">
+          {{
+            a.appeal_status === 'PENDING'
+              ? '申诉待复核'
+              : '复核结果　' + names[a.appeal_status] + '原处置'
+          }}　{{ a.recovery_result }}
+        </p>
+        <small v-else-if="Date.now() - Date.parse(a.created_at) > 7 * 86400000">已超过七天申诉期</small>
+        <form v-else-if="active === a.action_id" @submit.prevent="appeal" class="appeal-form">
+          <label
+            >申诉理由<textarea v-model.trim="reason" minlength="10" maxlength="1000" required />
+          </label>
+          <label
+            >补充截图（可选）<input
+              type="file"
+              accept="image/png,image/jpeg"
+              @change="appealFile = file($event)"
+          /></label>
+          <div>
+            <button type="button" @click="active = ''">取消</button
+            ><button class="primary-button" :disabled="busy">提交申诉</button>
+          </div>
+        </form>
+        <button v-else class="ghost-button" @click="startAppeal(a.action_id)">提出申诉</button
+        ><small v-if="!a.appeal_status && Date.now() - Date.parse(a.created_at) <= 7 * 86400000"
+          >可在 {{ new Date(Date.parse(a.created_at) + 7 * 86400000).toLocaleString() }} 前申诉一次</small
+        >
+      </article>
+    </template>
+  </main>
+</template>

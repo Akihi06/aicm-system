@@ -1,21 +1,92 @@
 import { defineStore } from 'pinia'
+import { getTask, updateOwnStatus } from '../api/collaboration'
 import * as api from '../api/privateTasks'
 import type { ExecutionStatus } from '../api/collaboration'
 import type { MyTask } from '../api/privateTasks'
 
 export const usePrivateTasksStore = defineStore('privateTasks', {
-  state: () => ({ items: [] as MyTask[], filters: { keyword: '', status: '' as ExecutionStatus | '', dueFrom: '', dueTo: '' }, loading: false, error: '' }),
+  state: () => ({
+    items: [] as MyTask[],
+    query: null as api.TaskQuery | null,
+    pageInfo: null as api.TaskPage | null,
+    revision: 0,
+    filters: { keyword: '', status: '' as ExecutionStatus | '', dueFrom: '', dueTo: '' },
+    loading: false,
+    error: '',
+  }),
   getters: {
-    privateCount: state => state.items.filter(item => item.source === 'PRIVATE').length,
-    sharedCount: state => state.items.filter(item => item.source === 'SHARED').length,
-    completedCount: state => state.items.filter(item => item.status === 'COMPLETED').length,
+    privateCount: (state) => state.items.filter((item) => item.source === 'PRIVATE').length,
+    sharedCount: (state) => state.items.filter((item) => item.source === 'SHARED').length,
+    completedCount: (state) => state.items.filter((item) => item.status === 'COMPLETED').length,
   },
   actions: {
-    async load() { await this.run(async () => { this.items = await api.listMyTasks(this.filters) }) },
-    async create(input: Parameters<typeof api.createPrivateTask>[0]) { await this.run(async () => { await api.createPrivateTask(input); this.items = await api.listMyTasks(this.filters) }) },
-    async update(task: MyTask, input: Parameters<typeof api.updatePrivateTask>[1]) { await this.run(async () => { await api.updatePrivateTask(task, input); this.items = await api.listMyTasks(this.filters) }) },
-    async progress(task: MyTask, value: number) { await this.run(async () => { await api.updatePrivateProgress(task, value); this.items = await api.listMyTasks(this.filters) }) },
-    async remove(task: MyTask) { await this.run(async () => { await api.deletePrivateTask(task); this.items = await api.listMyTasks(this.filters) }) },
-    async run(action: () => Promise<void>) { this.loading = true; this.error = ''; try { await action() } catch (error) { this.error = error instanceof Error ? error.message : '事项请求失败'; throw error } finally { this.loading = false } },
+    async fetchPage(poll = false) {
+      const request = ++this.revision
+      const query = this.query
+      if (!query) {
+        this.items = await api.listMyTasks()
+        return
+      }
+      const result = await api.taskPage(query, poll)
+      if (request !== this.revision || this.query !== query) return
+      this.items = result.items
+      this.pageInfo = result
+      query.page = result.page
+    },
+    async load() {
+      await this.run(() => this.fetchPage())
+    },
+    async refreshAfterSave() {
+      try {
+        await this.fetchPage()
+      } catch {
+        this.error = '操作已保存，但列表未能更新。请刷新页面，无需再次提交。'
+      }
+    },
+    async create(input: Parameters<typeof api.createPrivateTask>[0]) {
+      await this.run(async () => {
+        await api.createPrivateTask(input)
+        await this.refreshAfterSave()
+      })
+    },
+    async update(task: MyTask, input: Parameters<typeof api.updatePrivateTask>[1]) {
+      await this.run(async () => {
+        await api.updatePrivateTask(task, input)
+        await this.refreshAfterSave()
+      })
+    },
+    async progress(task: MyTask, value: number) {
+      await this.run(async () => {
+        await api.updatePrivateProgress(task, value)
+        await this.refreshAfterSave()
+      })
+    },
+    async sharedProgress(task: MyTask, status: ExecutionStatus, userId: string) {
+      await this.run(async () => {
+        const current = await getTask(task.id)
+        if (current.executors.find((e) => e.userId === userId)?.status !== task.status)
+          throw new Error('分工或进度已变化，请重新加载后再操作。')
+        await updateOwnStatus(current.task, status)
+        await this.refreshAfterSave()
+      })
+    },
+    async remove(task: MyTask) {
+      await this.run(async () => {
+        await api.deletePrivateTask(task)
+        await this.refreshAfterSave()
+      })
+    },
+    async run(action: () => Promise<void>) {
+      this.loading = true
+      this.error = ''
+      try {
+        await action()
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : '事项请求失败'
+        throw error
+      } finally {
+        this.loading = false
+      }
+    },
   },
 })

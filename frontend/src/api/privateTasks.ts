@@ -1,7 +1,8 @@
 import type { ExecutionStatus } from './collaboration'
+import { csrfHeaders } from './csrf'
 
 export type TaskSource = 'PRIVATE' | 'SHARED'
-export type DeadlineState = 'COMPLETED' | 'NO_DEADLINE' | 'OVERDUE' | 'ACTIVE'
+export type DeadlineState = 'COMPLETED' | 'NO_DEADLINE' | 'OVERDUE' | 'DUE_SOON' | 'ACTIVE'
 
 export interface PrivateTask {
   id: string
@@ -38,7 +39,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     credentials: 'include',
-    headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
+    headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init?.method), ...init?.headers },
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({})) as { message?: string }
@@ -58,7 +59,30 @@ function query(filters: Filters) {
   return search.size ? `?${search}` : ''
 }
 
-export const listMyTasks = (filters: Filters = {}) => request<MyTask[]>(`/api/v1/my-tasks${query(filters)}`)
+export const listMyTasks = (filters: Filters = {}, poll = false) =>
+  request<MyTask[]>(`/api/v1/my-tasks${query(filters)}`, poll ? {headers:{'X-AICM-Poll':'1'}} : undefined)
+
+export interface TaskQuery extends Filters {
+  page: number
+  size: number
+  view: string
+  source: string
+  sort: string
+  stars: string[]
+}
+export interface TaskPage {
+  items: MyTask[]
+  total: number
+  page: number
+  counts: Record<string, number>
+  nearest?: MyTask
+}
+export const taskPage = (input: TaskQuery, poll = false) =>
+  request<TaskPage>('/api/v1/my-tasks/page', {
+    method: 'POST', body: JSON.stringify(input), headers: poll ? {'X-AICM-Poll':'1'} : {},
+  })
+export const privateDetail = (id: string) =>
+  request<PrivateTask>('/api/v1/private-tasks/' + encodeURIComponent(id))
 export const createPrivateTask = (input: { title: string; requirement?: string; dueAt?: string }) => request<PrivateTask>('/api/v1/private-tasks', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(input) })
 export const updatePrivateTask = (task: MyTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(input) })
 export const updatePrivateProgress = (task: MyTask, progressPercent: number) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ progressPercent }) })

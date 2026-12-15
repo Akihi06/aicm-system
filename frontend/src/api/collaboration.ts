@@ -1,3 +1,5 @@
+import { csrfHeaders } from './csrf'
+
 export type SpaceStatus = 'ACTIVE' | 'DISSOLVED' | 'CLOSED'
 export type SpaceRole = 'SPACE_ADMIN' | 'MEMBER'
 export type ExecutionMode = 'SINGLE' | 'MULTI'
@@ -6,7 +8,7 @@ export type ExecutionStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED'
 export interface Space { id: string; creatorId: string; name: string; description?: string; status: SpaceStatus; version: number; createdAt: string; updatedAt: string }
 export interface SpaceMember { id: string; spaceId: string; userId: string; username: string; role: SpaceRole; joinedAt: string }
 export interface SpaceDetails { space: Space; members: SpaceMember[] }
-export interface Invitation { id: string; spaceId: string; spaceName: string; inviteeUsername: string; message?: string; status: string; createdAt: string }
+export interface Invitation { id: string; spaceId: string; spaceName: string; inviteeId:string; inviteeUsername: string; message?: string; status: string; createdAt: string }
 export interface SharedTask { id: string; creatorId: string; spaceId: string; title: string; requirement?: string; dueAt?: string; executionMode: ExecutionMode; overallStatus: ExecutionStatus; version: number; createdAt: string; updatedAt: string }
 export interface TaskExecutor { taskId: string; userId: string; username: string; status: ExecutionStatus; version: number }
 export interface TaskDetails { task: SharedTask; executors: TaskExecutor[]; deadlineDisplayState: 'NONE' | 'OVERDUE' | 'DUE_SOON' | 'NORMAL' }
@@ -16,7 +18,7 @@ export interface Notification { id: string; state: string; targetType: string; t
 interface Envelope<T> { data: T; traceId: string }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, credentials: 'include', headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers } })
+  const response = await fetch(url, { ...init, credentials: 'include', headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init?.method), ...init?.headers } })
   if (!response.ok) {
     const error = await response.json().catch(() => ({})) as { message?: string }
     throw new Error(error.message || `请求失败：${response.status}`)
@@ -33,7 +35,7 @@ export const updateSpace = (space: Space, input: { name?: string; description?: 
 export const dissolveSpace = (space: Space) => request<void>(`/api/v1/spaces/${space.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(space.version) } })
 export const inviteMember = (spaceId: string, input: { inviteeAccount: string; message?: string }) => request<Invitation>(`/api/v1/spaces/${spaceId}/invitations`, { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const removeMember = (spaceId: string, memberId: string) => request<void>(`/api/v1/spaces/${spaceId}/members/${memberId}?confirmed=true`, { method: 'DELETE' })
-export const listInvitations = () => request<Invitation[]>('/api/v1/invitations')
+export const listInvitations = (poll = false) => request<Invitation[]>('/api/v1/invitations', poll ? {headers:{'X-AICM-Poll':'1'}} : undefined)
 export const respondInvitation = (id: string, accept: boolean) => request<Invitation>(`/api/v1/invitations/${id}/responses`, { method: 'POST', body: JSON.stringify({ accept }) })
 
 export const listTasks = (spaceId: string) => request<TaskDetails[]>(`/api/v1/spaces/${spaceId}/tasks`)
@@ -41,10 +43,16 @@ export const getTask = (id: string) => request<TaskDetails>(`/api/v1/tasks/${id}
 export const createTask = (input: { spaceId: string; title: string; requirement?: string; dueAt?: string; executionMode: ExecutionMode; executorIds: string[] }) => request<TaskDetails>('/api/v1/tasks', { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const updateTask = (task: SharedTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<TaskDetails>(`/api/v1/tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version), 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const deleteTask = (task: SharedTask) => request<void>(`/api/v1/tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })
-export const replaceExecutors = (task: SharedTask, executorIds: string[], reason: string) => request<TaskDetails>(`/api/v1/tasks/${task.id}/executors`, { method: 'PUT', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ executorIds, reason }) })
+export const replaceExecutors = (task: SharedTask, executorIds: string[], reason: string,executionMode?:ExecutionMode) => request<TaskDetails>(`/api/v1/tasks/${task.id}/executors`, { method: 'PUT', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ executorIds, reason,executionMode }) })
 export const updateOwnStatus = (task: SharedTask, status: ExecutionStatus) => request<TaskDetails>(`/api/v1/tasks/${task.id}/execution-status`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ status }) })
 export const listComments = (taskId: string) => request<TaskComment[]>(`/api/v1/tasks/${taskId}/comments`)
 export const addComment = (taskId: string, content: string) => request<TaskComment>(`/api/v1/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ content }) })
 export const listChanges = (taskId: string) => request<TaskChange[]>(`/api/v1/tasks/${taskId}/changes`)
-export const listNotifications = () => request<{ items: Notification[]; unreadCount: number }>('/api/v1/notifications')
+export const unreadNotificationCount = () => request<number>('/api/v1/notifications/unread-count')
+export const listNotifications = (page=1,unreadOnly=false,type='',poll=false) => request<{ items: Notification[]; unreadCount: number; total:number }>(`/api/v1/notifications?page=${page}&size=20&unreadOnly=${unreadOnly}&type=${encodeURIComponent(type)}`,poll ? {headers:{'X-AICM-Poll':'1'}} : undefined)
 export const markNotificationRead = (id: string) => request<Notification>(`/api/v1/notifications/${id}/read`, { method: 'PATCH' })
+export const markAllRead=()=>request<boolean>('/api/v1/notifications/read-all',{method:'PATCH'})
+export const listSpaceChanges=(id:string)=>request<TaskChange[]>('/api/v1/spaces/'+id+'/changes')
+export const sentInvitations=(id:string)=>request<Invitation[]>('/api/v1/spaces/'+id+'/invitations')
+export const cancelInvitation=(id:string,invite:string)=>request<void>('/api/v1/spaces/'+id+'/invitations/'+invite,{method:'DELETE'})
+export const leaveSpace=(id:string)=>request<void>('/api/v1/spaces/'+id+'/leave?confirmed=true',{method:'POST'})

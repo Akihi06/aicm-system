@@ -14,10 +14,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
-import org.springframework.ai.ollama.OllamaChatModel;
+import com.aicm.task.application.TaskException;
 import org.springframework.ai.ollama.api.OllamaOptions;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Service;
@@ -26,12 +25,12 @@ import org.springframework.util.MimeTypeUtils;
 @Service
 public class AiParseService {
     private static final Logger log = LoggerFactory.getLogger(AiParseService.class);
-    private final OllamaChatModel chatModel;
+    private final InferenceJobs chatModel;
     private final ObjectMapper objectMapper;
     private final BeanOutputConverter<Extraction> extractionConverter = new BeanOutputConverter<>(Extraction.class);
     private final BeanOutputConverter<UpdateCandidate> updateConverter = new BeanOutputConverter<>(UpdateCandidate.class);
 
-    public AiParseService(OllamaChatModel chatModel, ObjectMapper objectMapper) {
+    public AiParseService(InferenceJobs chatModel, ObjectMapper objectMapper) {
         this.chatModel = chatModel;
         this.objectMapper = objectMapper;
     }
@@ -41,9 +40,10 @@ public class AiParseService {
             Extraction extraction = extractionConverter.convert(call(textPrompt(rawContent, sourceDate), extractionConverter.getJsonSchema()));
             List<DraftCandidate> drafts = extraction == null || extraction.drafts() == null ? List.of() : extraction.drafts().stream().limit(20).toList();
             return drafts.isEmpty() ? ParseOutcome.failure("AI-NO-RESULT", "没有识别到可用事项") : ParseOutcome.success(drafts);
-        } catch (Exception exception) {
-            log.warn("Local AI text extraction failed: {}", exception.getMessage());
-            return ParseOutcome.failure("AI-UNAVAILABLE", "本地 AI 暂时不可用，原文已保留，请稍后重试或手动创建事项");
+        } catch (TaskException ex) { throw ex; }
+        catch (Exception exception) {
+            log.warn("AI text extraction failed: {}", exception.getClass().getSimpleName());
+            return ParseOutcome.failure("AI-UNAVAILABLE", "AI 暂时不可用，原文已保留，请稍后重试或手动创建事项");
         }
     }
 
@@ -52,35 +52,58 @@ public class AiParseService {
             UserMessage message = UserMessage.builder().text(textPrompt("图片中的通知文字", sourceDate))
                     .media(new Media(MimeTypeUtils.parseMimeType(mediaType), new ByteArrayResource(image))).build();
             OllamaOptions options = structuredOptions(extractionConverter.getJsonSchema());
-            ChatResponse response = chatModel.call(new Prompt(List.of(message), options));
-            Extraction extraction = extractionConverter.convert(response.getResult().getOutput().getText());
+            String response = chatModel.call(new Prompt(List.of(message), options), true);
+            Extraction extraction = extractionConverter.convert(response);
             List<DraftCandidate> drafts = extraction == null || extraction.drafts() == null ? List.of() : extraction.drafts().stream().limit(20).toList();
             return drafts.isEmpty() ? ParseOutcome.failure("AI-NO-RESULT", "图片中没有识别到可用事项") : ParseOutcome.success(drafts);
-        } catch (Exception exception) {
-            log.warn("Local AI image extraction failed: {}", exception.getMessage());
-            return ParseOutcome.failure("AI-UNAVAILABLE", "本地 AI 暂时无法识别图片，截图已保留，请稍后重试或手动创建事项");
+        } catch (TaskException ex) { throw ex; }
+        catch (Exception exception) {
+            log.warn("AI image extraction failed: {}", exception.getClass().getSimpleName());
+            return ParseOutcome.failure("AI-UNAVAILABLE", "AI 暂时无法识别图片，截图已保留，请稍后重试或手动创建事项");
         }
     }
 
     public UpdateCandidate parseUpdate(String rawContent, LocalDate sourceDate, String currentJson) {
-        String prompt = """
+        String prompt = updatePrompt(rawContent, sourceDate, currentJson);
+        try { return updateConverter.convert(call(prompt, updateConverter.getJsonSchema())); }
+        catch (TaskException ex) { throw ex; }
+        catch (Exception exception) { log.warn("AI update analysis failed: {}", exception.getClass().getSimpleName()); return null; }
+    }
+
+    public UpdateCandidate parseUpdateImage(byte[] image, String mediaType, LocalDate sourceDate, String currentJson) {
+        try {
+            UserMessage message = UserMessage.builder()
+                    .text(updatePrompt("补充通知在所附图片中，请读取图片内容", sourceDate, currentJson))
+                    .media(new Media(MimeTypeUtils.parseMimeType(mediaType), new ByteArrayResource(image)))
+                    .build();
+            String response = chatModel.call(new Prompt(List.of(message), structuredOptions(updateConverter.getJsonSchema())), true);
+            return updateConverter.convert(response);
+        } catch (TaskException ex) { throw ex; }
+        catch (Exception exception) {
+            log.warn("AI image update analysis failed: {}", exception.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private String updatePrompt(String rawContent, LocalDate sourceDate, String currentJson) {
+        return """
                 你是事项更新助手。用户已经明确选中了下方“当前事项”，补充通知中的“该事项”“此任务”“上述工作”均指这个当前事项，应判断 related=true；只有明确谈论其他对象时才 related=false。
                 只提取明确要求修改的字段：修改标题对应 title；调整、延期或提前截止时间对应 dueAt；修改内容或交付要求对应 requirement。
                 允许字段仅为 title、dueAt、requirement。禁止修改执行人、执行方式、状态、所属空间和权限。没有修改的字段返回 null，且不要加入 changedFields。
-                不相关或没有明确变更时 related=false 且 changedFields 为空。不得猜测；每个建议字段给出原文 evidence。
+                不相关或没有明确变更时 related=false 且 changedFields 为空。仅在 evidence 中逐字引用对应字段的通知原文，不要输出解释。
+                通知的页眉、主题、落款不是新的事项标题。只有明确改名时才建议标题，并在依据中保留改名指令及新名称。原样保留的要求不要列为变化。
                 日期使用带时区 ISO-8601；只有日期没有时间时使用该日期23:59:59+08:00；无法确定返回 null。
+                明确写出几点时按该时刻整点计算，不得推迟到这一小时的末尾。相对日期按原消息日期、北京时间换算。
                 原消息日期：%s
                 当前事项：%s
                 补充通知：%s
-                """.formatted(sourceDate == null ? "未提供" : sourceDate, currentJson, rawContent);
-        try { return updateConverter.convert(call(prompt, updateConverter.getJsonSchema())); }
-        catch (Exception exception) { log.warn("Local AI update analysis failed: {}", exception.getMessage()); return null; }
+                """.formatted(sourceDate == null ? LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) : sourceDate, currentJson, rawContent);
     }
 
     private String call(String prompt, String schema) {
         OllamaOptions options = structuredOptions(schema);
-        ChatResponse response = chatModel.call(new Prompt(prompt, options));
-        return response.getResult().getOutput().getText();
+        String response = chatModel.call(new Prompt(prompt, options), false);
+        return response;
     }
 
     private OllamaOptions structuredOptions(String schema) {
@@ -142,7 +165,13 @@ public class AiParseService {
             return;
         }
         Map<String, Object> fields = (Map<String, Object>) rawFields;
-        schema.put("required", List.of("changedFields", "title", "dueAt", "requirement", "evidence", "related", "explanation"));
+        // Free-form explanations can exhaust the output budget before the JSON is closed.
+        fields.remove("explanation");
+        schema.put("additionalProperties", false);
+        schema.put("required", List.of("changedFields", "title", "dueAt", "requirement", "evidence", "related"));
+        fields.put("evidence", Map.of("type","object","additionalProperties",false,
+                "properties",Map.of("title",Map.of("type","string"),"dueAt",Map.of("type","string"),
+                                    "requirement",Map.of("type","string"))));
         for (String fieldName : List.of("title", "dueAt", "requirement")) {
             if (fields.get(fieldName) instanceof Map<?, ?> rawField) {
                 Map<String, Object> field = (Map<String, Object>) rawField;
@@ -152,6 +181,7 @@ public class AiParseService {
         }
         if (fields.get("changedFields") instanceof Map<?, ?> rawChanged) {
             Map<String, Object> changed = (Map<String, Object>) rawChanged;
+            changed.put("maxItems", 3);
             changed.put("items", Map.of("type", "string", "enum", List.of("title", "dueAt", "requirement")));
         }
     }
@@ -165,8 +195,9 @@ public class AiParseService {
                 requirement 记录标题之外的交付条件、负责人说明等；没有额外要求时返回空字符串。
                 personHints 必须记录原文出现的姓名或角色，但不自行对应系统成员。
                 缺失、模糊、歧义字段必须写入 uncertainFields。evidence 的键使用对应字段名，值必须逐字截取通知原文中的最短依据，绝不能填写归一化后的日期或自行改写。严禁编造。
+                明确写出几点时按该时刻整点计算，不得推迟到这一小时的末尾。相对日期按原消息日期、北京时间换算。
                 原消息日期：%s
                 通知：%s
-                """.formatted(sourceDate == null ? "未提供" : sourceDate, rawContent);
+                """.formatted(sourceDate == null ? LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) : sourceDate, rawContent);
     }
 }

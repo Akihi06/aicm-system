@@ -56,9 +56,13 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
         return jdbc.query("SELECT m.*,a.username FROM space_members m JOIN accounts a ON a.account_id=m.user_id WHERE m.space_id=? AND m.ended_at IS NULL ORDER BY m.joined_at",this::member,spaceId);
     }
     @Override public boolean endMember(String spaceId,String userId,Instant at) {
-        return jdbc.update("UPDATE space_members SET ended_at=? WHERE space_id=? AND user_id=? AND ended_at IS NULL AND role='MEMBER'",ts(at),spaceId,userId)==1;
+        boolean ended = jdbc.update("UPDATE space_members SET ended_at=? WHERE space_id=? AND user_id=? AND ended_at IS NULL AND role='MEMBER'",ts(at),spaceId,userId)==1;
+        if (ended) com.aicm.governance.DepartureArchive.capture(jdbc,spaceId,userId,at);
+        return ended;
     }
-    @Override public void endAllMembers(String spaceId,Instant at) { jdbc.update("UPDATE space_members SET ended_at=? WHERE space_id=? AND ended_at IS NULL",ts(at),spaceId); }
+    @Override public void endAllMembers(String spaceId,Instant at) { jdbc.update("UPDATE space_members SET ended_at=? WHERE space_id=? AND ended_at IS NULL",ts(at),spaceId);
+        com.aicm.governance.DepartureArchive.capture(jdbc,spaceId,null,at);
+    }
     @Override public void insertSpaceChange(SpaceChangeRecord c) { jdbc.update("INSERT INTO space_change_records(change_id,space_id,operator_id,change_type,before_json,after_json,created_at) VALUES(?,?,?,?,?,?,?)",c.id(),c.spaceId(),c.operatorId(),c.changeType(),c.beforeJson(),c.afterJson(),ts(c.createdAt())); }
     @Override public List<SpaceChangeRecord> findSpaceChanges(String spaceId) { return jdbc.query("SELECT c.*,a.username operator_username FROM space_change_records c JOIN accounts a ON a.account_id=c.operator_id WHERE c.space_id=? ORDER BY c.created_at,c.change_id",this::spaceChange,spaceId); }
 
@@ -82,6 +86,13 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     @Override public List<SpaceInvitation> findPendingInvitationsForUser(String userId) {
         return jdbc.query("SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id WHERE i.invitee_id=? AND i.status='PENDING' AND s.status='ACTIVE' ORDER BY i.created_at DESC",this::invitation,userId);
     }
+    @Override public List<SpaceInvitation> findInvitationsForSpace(String spaceId) {
+        return jdbc.query("""
+                SELECT i.*,s.name space_name,a.username invitee_username FROM space_invitations i
+                JOIN spaces s ON s.space_id=i.space_id JOIN accounts a ON a.account_id=i.invitee_id
+                WHERE i.space_id=? ORDER BY i.created_at DESC
+                """,this::invitation,spaceId);
+    }
     @Override public boolean respondInvitation(String id,String inviteeId,String status,Instant at) {
         return jdbc.update("UPDATE space_invitations SET status=?,responded_at=? WHERE invitation_id=? AND invitee_id=? AND status='PENDING'",status,ts(at),id,inviteeId)==1;
     }
@@ -96,6 +107,12 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     @Override public boolean updateTask(String id,long version,String title,String requirement,Instant dueAt,ExecutionStatus status,Instant at) {
         return jdbc.update("UPDATE shared_tasks SET title=?,requirement_text=?,due_at=?,overall_status=?,version=version+1,updated_at=? WHERE task_id=? AND version=?",
                 title,requirement,ts(dueAt),status.name(),ts(at),id,version)==1;
+    }
+    @Override public boolean updateTaskAssignment(String id,long version,ExecutionMode mode,ExecutionStatus status,Instant at) {
+        return jdbc.update("""
+                UPDATE shared_tasks SET execution_mode=?,overall_status=?,version=version+1,updated_at=?
+                WHERE task_id=? AND version=?
+                """,mode.name(),status.name(),ts(at),id,version)==1;
     }
     @Override public boolean updateTaskStatus(String id,long version,ExecutionStatus status,Instant at) {
         return jdbc.update("UPDATE shared_tasks SET overall_status=?,version=version+1,updated_at=? WHERE task_id=? AND version=?",status.name(),ts(at),id,version)==1;
@@ -119,11 +136,54 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     @Override public List<TaskChangeRecord> findChanges(String taskId) { return jdbc.query("SELECT c.*,a.username operator_username FROM task_change_records c JOIN accounts a ON a.account_id=c.operator_id WHERE c.task_id=? ORDER BY c.created_at,c.change_id",this::change,taskId); }
 
     @Override public void insertNotification(Notification n) { jdbc.update("INSERT INTO change_notifications(notification_id,recipient_id,event_id,notification_state,read_at,target_type,target_id,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)",n.id(),n.recipientId(),n.eventId(),n.state(),ts(n.readAt()),n.targetType(),n.targetId(),n.payloadJson(),ts(n.createdAt())); }
-    @Override public List<Notification> findNotifications(String recipientId,int limit,int offset) { return jdbc.query("SELECT * FROM change_notifications WHERE recipient_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",this::notification,recipientId,limit,offset); }
-    @Override public long countNotifications(String recipientId) { return jdbc.queryForObject("SELECT COUNT(*) FROM change_notifications WHERE recipient_id=?",Long.class,recipientId); }
-    @Override public long countUnreadNotifications(String recipientId) { return jdbc.queryForObject("SELECT COUNT(*) FROM change_notifications WHERE recipient_id=? AND notification_state='UNREAD'",Long.class,recipientId); }
-    @Override public boolean markNotificationRead(String id,String recipientId,Instant at) { return jdbc.update("UPDATE change_notifications SET notification_state='READ',read_at=COALESCE(read_at,?) WHERE notification_id=? AND recipient_id=?",ts(at),id,recipientId)==1; }
+    // Apply authorization before pagination and counting, including when a member has left a space.
+    private static final String VISIBLE = """
+            FROM change_notifications n
+            LEFT JOIN shared_tasks t ON n.target_type='TASK' AND t.task_id=n.target_id AND t.moderation_status='VISIBLE'
+            LEFT JOIN space_members m ON m.space_id=IF(n.target_type='TASK',t.space_id,n.target_id)
+                AND m.user_id=n.recipient_id AND m.ended_at IS NULL
+            WHERE n.recipient_id=? AND (n.target_type NOT IN ('SPACE','TASK') OR m.user_id IS NOT NULL)
+            """;
+    private static final String INBOX = """
+            SELECT n.notification_id,n.recipient_id,n.event_id,n.notification_state,n.read_at,n.target_type,
+                   n.target_id,CAST(n.payload_json AS CHAR CHARACTER SET utf8mb4) AS payload_json,n.created_at
+            """ + VISIBLE + """
+            UNION ALL
+            SELECT notification_id,recipient_id,notification_id,IF(read_at IS NULL,'UNREAD','READ'),read_at,
+                   'PLATFORM',target_id,CAST(JSON_OBJECT('type',notification_type,'message',message_text) AS CHAR CHARACTER SET utf8mb4),created_at
+            FROM platform_notifications WHERE recipient_id=?
+            """;
+    private static final String FILTERED = " FROM (" + INBOX + ") inbox WHERE (?=0 OR notification_state='UNREAD') AND (?='' OR target_type=?)";
 
+    @Override
+    public List<Notification> findNotifications(String user, boolean unread, String type, int limit, long offset) {
+        return jdbc.query("SELECT *" + FILTERED + " ORDER BY created_at DESC,notification_id DESC LIMIT ? OFFSET ?",
+                this::notification, user, user, unread, type, type, limit, offset);
+    }
+    @Override
+    public Optional<Notification> findNotification(String user, String id) {
+        return one("SELECT * FROM (" + INBOX + ") inbox WHERE notification_id=?", this::notification, user, user, id);
+    }
+    @Override
+    public long countNotifications(String user, boolean unread, String type) {
+        return jdbc.queryForObject("SELECT COUNT(*)" + FILTERED, Long.class, user, user, unread, type, type);
+    }
+    @Override
+    public long countUnreadNotifications(String user) {
+        return jdbc.queryForObject("SELECT (SELECT COUNT(*) " + VISIBLE + " AND n.notification_state='UNREAD')"
+                + " + (SELECT COUNT(*) FROM platform_notifications WHERE recipient_id=? AND read_at IS NULL)",
+                Long.class, user, user);
+    }
+    @Override
+    public boolean markNotificationRead(String id,String recipientId,Instant at) {
+        return jdbc.update("UPDATE change_notifications SET notification_state='READ',read_at=COALESCE(read_at,?) WHERE notification_id=? AND recipient_id=?",ts(at),id,recipientId)==1
+                || jdbc.update("UPDATE platform_notifications SET read_at=COALESCE(read_at,?) WHERE notification_id=? AND recipient_id=?",ts(at),id,recipientId)==1;
+    }
+
+    @Override public void markAllRead(String recipientId,Instant at) {
+        jdbc.update("UPDATE change_notifications SET notification_state='READ',read_at=? WHERE recipient_id=? AND read_at IS NULL",ts(at),recipientId);
+        jdbc.update("UPDATE platform_notifications SET read_at=? WHERE recipient_id=? AND read_at IS NULL",ts(at),recipientId);
+    }
     @Override public Optional<String> findIdempotentResult(String userId,String operation,String key) { return scalar("SELECT result_id FROM idempotency_records WHERE user_id=? AND operation_name=? AND idempotency_key=?",userId,operation,key); }
     @Override public void insertIdempotentResult(String userId,String operation,String key,String resultId,Instant at) { jdbc.update("INSERT INTO idempotency_records(user_id,operation_name,idempotency_key,result_id,created_at) VALUES(?,?,?,?,?)",userId,operation,key,resultId,ts(at)); }
 

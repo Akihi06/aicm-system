@@ -8,6 +8,8 @@ import org.springframework.web.client.RestClient;
 @Service
 public class DependencyHealthService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.aicm.ai.DeepSeekClient cloud;
     private final JdbcTemplate jdbcTemplate;
     private final RestClient ollamaRestClient;
     private final AiProperties aiProperties;
@@ -41,9 +43,17 @@ public class DependencyHealthService {
         }
     }
 
+    private record Model(String name) {}
+    private record Models(java.util.List<Model> models) {}
+
     private DependencyStatus aiStatus() {
+        if (cloud != null) return new DependencyStatus("CONFIGURED", "DeepSeek Flash · " + cloud.status());
         try {
-            ollamaRestClient.get().uri("/api/tags").retrieve().toBodilessEntity();
+            Models response = ollamaRestClient.get().uri("/api/tags").retrieve().body(Models.class);
+            if (response == null || response.models() == null || response.models().stream()
+                    .noneMatch(model -> aiProperties.model().equalsIgnoreCase(model.name()))) {
+                return DependencyStatus.down("未找到模型 " + aiProperties.model());
+            }
             return DependencyStatus.up(aiProperties.model());
         } catch (Exception exception) {
             return DependencyStatus.down("Ollama unavailable; core features remain available");

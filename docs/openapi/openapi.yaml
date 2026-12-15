@@ -1,15 +1,17 @@
 openapi: 3.1.0
 info:
   title: AI协同事项管理系统 API
-  version: 0.1.0
-  description: 系统概要设计的可执行接口契约，覆盖账号会话、共享空间、共享事项与协作通知。
+  version: 0.2.0
+  description: 系统概要设计的可执行接口契约，覆盖账号会话、私人及共享事项、空间协作、AI、治理与通知。
 servers:
   - url: /api/v1
 paths:
+  /csrf:
+    get: { operationId: initializeCsrf, summary: 初始化同源写请求所需的 CSRF 令牌, tags: [Security], responses: { "200": { description: 返回 token 及邮件功能是否已配置的布尔值 emailEnabled } } }
   /accounts:
     post:
       operationId: registerAccount
-      summary: 注册普通用户账号
+      summary: 注册账号（仅有效的管理员邀请码可授予系统管理员角色）
       tags: [Account]
       requestBody:
         required: true
@@ -30,6 +32,31 @@ paths:
           $ref: "#/components/responses/AccountConflict"
         "500":
           $ref: "#/components/responses/InternalError"
+  /governance/admin/invitations:
+    get:
+      operationId: listAdminInvitations
+      summary: 列出本人签发的管理员邀请，不返回邀请码和摘要
+      tags: [Governance]
+      responses:
+        "200": { description: 按签发时间倒序，含邀请编号、签发和到期时间、状态、使用人及使用时间 }
+        "403": { description: 仅限系统管理员 }
+    post:
+      operationId: issueAdminInvitation
+      summary: 签发 24 小时有效的单次管理员邀请码
+      tags: [Governance]
+      responses:
+        "201": { description: 仅本次响应返回 data.code，同时返回 data.id 和 data.expiresAt }
+        "403": { description: 仅限系统管理员 }
+  /governance/admin/invitations/{id}:
+    delete:
+      operationId: revokeAdminInvitation
+      summary: 撤销本人签发的未使用且未过期的管理员邀请
+      tags: [Governance]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: 已撤销 }
+        "403": { description: 仅限系统管理员 }
+        "409": { description: 当前邀请不可撤销 }
   /sessions:
     post:
       operationId: createSession
@@ -105,6 +132,37 @@ paths:
                 $ref: "#/components/schemas/CredentialChangeResponse"
         "401":
           $ref: "#/components/responses/AuthenticationError"
+  /accounts/current/email:
+    get: { operationId: getEmailBinding, summary: 查询本人绑定邮箱及邮件服务配置, tags: [Account], responses: { "200": { description: 仅显示脱敏地址 } } }
+    put:
+      operationId: confirmEmailBinding
+      summary: 校验邮箱绑定码并保存新地址
+      tags: [Account]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email, code], properties: { email: {type: string, format: email}, code: {type: string, pattern: '^[0-9]{6}$'} } } } } }
+      responses: { "200": { description: 绑定成功 }, "401": { description: 验证码无效或已过期 } }
+  /accounts/current/email/codes:
+    post:
+      operationId: sendEmailBindingCode
+      summary: 校验当前密码后发送绑定验证码
+      tags: [Account]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email, password], properties: { email: {type: string, format: email}, password: {type: string, format: password} } } } } }
+      responses: { "200": { description: 发送成功 }, "429": { description: 操作频繁 } }
+  /accounts/email-resets/codes:
+    post:
+      operationId: sendEmailResetCode
+      summary: 向账号已验证邮箱发送重置码
+      security: []
+      tags: [Account]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [username], properties: { username: {type: string} } } } } }
+      responses: { "200": { description: 统一受理响应，不披露账号状态 } }
+  /accounts/email-resets:
+    post:
+      operationId: resetByVerifiedEmail
+      summary: 使用邮箱验证码重置密码并换发离线恢复码
+      security: []
+      tags: [Account]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [username,code,newPassword,newPasswordConfirmation], properties: { username: {type: string}, code: {type: string, pattern: '^[0-9]{6}$'}, newPassword: {type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true}, newPasswordConfirmation: {type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true} } } } } }
+      responses: { "200": { description: 原会话和旧恢复码失效 }, "401": { description: 验证码无效或已过期 }, "429": { description: 尝试次数过多 } }
   /accounts/password-resets:
     post:
       operationId: resetPassword
@@ -128,9 +186,10 @@ paths:
   /system/status:
     get:
       operationId: getSystemStatus
-      summary: 查询应用、数据库和 AI 服务状态
+      summary: 系统管理员查询应用、数据库和本地模型状态
       tags: [System]
       responses:
+        "403": { description: 仅系统管理员可查询 }
         "200":
           description: 状态查询成功。AI 不可用不改变核心应用状态。
           content:
@@ -191,7 +250,22 @@ paths:
       tags: [Collaboration]
       parameters: [ { $ref: "#/components/parameters/SpaceId" }, { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }, { name: confirmed, in: query, required: true, schema: { type: boolean, const: true } } ]
       responses: { "204": { description: 已移除 } }
+  /spaces/{spaceId}/leave:
+    post:
+      operationId: leaveSpace
+      summary: 普通成员确认退出空间
+      parameters: [ { $ref: "#/components/parameters/SpaceId" }, { name: confirmed, in: query, required: true, schema: { type: boolean } } ]
+      responses: { "204": { description: 已退出 } }
+  /spaces/{spaceId}/invitations/{invitationId}:
+    delete:
+      operationId: cancelSpaceInvitation
+      parameters: [ { $ref: "#/components/parameters/SpaceId" }, { name: invitationId, in: path, required: true, schema: { type: string } } ]
+      responses: { "204": { description: 已撤回待处理邀请 } }
   /spaces/{spaceId}/invitations:
+    get:
+      operationId: listSentInvitations
+      parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+      responses: { "200": { description: 管理员查看邀请记录 } }
     post:
       operationId: inviteSpaceMember
       summary: 邀请账号加入空间
@@ -243,7 +317,7 @@ paths:
   /tasks/{taskId}/executors:
     put:
       operationId: replaceTaskExecutors
-      summary: 调整执行人并归档被移除者的状态
+      summary: 调整执行人并归档被移除者的状态，可同时传入 executionMode 切换 SINGLE 或 MULTI
       tags: [SharedTask]
       parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ]
       responses: { "200": { description: 调整成功 } }
@@ -259,16 +333,149 @@ paths:
     post: { operationId: addTaskComment, summary: 添加事项评论, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "201": { description: 添加成功 } } }
   /tasks/{taskId}/changes:
     get: { operationId: listTaskChanges, summary: 查询事项重要变更记录, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "200": { description: 查询成功 } } }
+  /notifications/read-all:
+    patch:
+      operationId: markAllNotificationsRead
+      responses: { "200": { description: 标记本人通知已读 } }
   /notifications:
-    get: { operationId: listCollaborationNotifications, summary: 查询当前仍有权限查看的协作通知, tags: [Notification], responses: { "200": { description: 查询成功 } } }
+    get: { operationId: listCollaborationNotifications, parameters: [ { name: unreadOnly, in: query, schema: { type: boolean } }, { name: type, in: query, schema: { type: string } } ], summary: 查询当前仍有权限查看的协作通知, tags: [Notification], responses: { "200": { description: 查询成功 } } }
   /notifications/{notificationId}/read:
     patch: { operationId: readCollaborationNotification, summary: 标记协作通知已读, tags: [Notification], parameters: [ { name: notificationId, in: path, required: true, schema: { type: string, format: uuid } } ], responses: { "200": { description: 标记成功 } } }
+  /private-tasks:
+    get: { operationId: listPrivateTasks, summary: 查询当前用户的私人事项, tags: [PrivateTask], responses: { "200": { description: 查询成功 } } }
+    post: { operationId: createPrivateTask, summary: 创建私人事项, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ], responses: { "201": { description: 创建成功 } } }
+  /private-tasks/{taskId}:
+    get: { operationId: getPrivateTask, summary: 查询私人事项详情, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "200": { description: 查询成功 } } }
+    patch: { operationId: updatePrivateTask, summary: 修改私人事项, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 修改成功 } } }
+    delete: { operationId: deletePrivateTask, summary: 经确认后删除私人事项, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "204": { description: 删除成功 } } }
+  /private-tasks/{taskId}/progress:
+    patch: { operationId: updatePrivateTaskProgress, summary: 更新私人事项进度与状态, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 更新成功 } } }
+  /my-tasks/page:
+    post:
+      operationId: pageMyTasks
+      summary: 查询本人事项分页、全局分类计数和最近临期事项
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [page, size, view]
+              properties:
+                page: { type: integer, minimum: 1 }
+                size: { type: integer, minimum: 1, maximum: 100 }
+                view: { enum: [all, pending, done, overdue, today, upcoming, soon] }
+                source: { type: string }
+                status: { type: string }
+                sort: { enum: [due, created, important] }
+                keyword: { type: string }
+                dueFrom: { type: string, format: date }
+                dueTo: { type: string, format: date }
+                stars: { type: array, items: { type: string, format: uuid } }
+      responses:
+        "200": { description: 返回 items、page、total、counts 和 nearest }
+  /notifications/unread-count:
+    get: { operationId: countUnread, responses: { "200": { description: 当前用户有权读取的未读通知数 } } }
+  /governance/admin/audit:
+    get:
+      operationId: queryAudit
+      parameters: [{ in: query, name: trace, schema: { type: string } }]
+      responses:
+        "200": { description: 仅系统管理员可查最近 50 条操作与追踪号 }
+  /ai/requests/{id}:
+    delete:
+      operationId: cancelInference
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: 仅取消本人通过 X-AI-Request 指定的识别请求，返回是否成功取消 }
+  /my-tasks:
+    get: { operationId: listMyTasks, summary: 聚合查询私人事项和本人执行的共享事项, tags: [PrivateTask, SharedTask], responses: { "200": { description: 查询成功 } } }
+  /ai/extract/text:
+    post: { operationId: extractTasksFromText, summary: 从文字通知生成待确认草稿, tags: [AI], responses: { "200": { description: 提取完成 } } }
+  /ai/extract/image:
+    post: { operationId: extractTasksFromImage, summary: 从通知截图生成待确认草稿, tags: [AI], responses: { "200": { description: 提取完成 } } }
+  /ai/drafts:
+    get: { operationId: listAiDrafts, summary: 查询当前用户的 AI 草稿, tags: [AI], responses: { "200": { description: 查询成功 } } }
+  /ai/drafts/{draftId}:
+    parameters: [ { $ref: "#/components/parameters/DraftId" } ]
+    patch: { operationId: updateAiDraft, summary: 编辑草稿并确认不确定字段, tags: [AI], parameters: [ { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 修改成功 } } }
+    delete: { operationId: deleteAiDraft, summary: 删除未确认草稿, tags: [AI], responses: { "200": { description: 删除成功 } } }
+  /ai/drafts/confirm:
+    post: { operationId: confirmAiDrafts, summary: 将所选草稿确认为正式事项，共享时可传 assignments，以每条草稿 ID 映射 executionMode 和 executorIds, tags: [AI], parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ], responses: { "200": { description: 确认成功 } } }
+  /ai/suggestions:
+    get: { operationId: listAiSuggestions, summary: 查询已有事项的 AI 修改建议, tags: [AI], responses: { "200": { description: 查询成功 } } }
+    post: { operationId: suggestTaskUpdateFromText, summary: 根据文字通知生成字段级修改建议, tags: [AI], responses: { "200": { description: 分析完成 } } }
+  /ai/suggestions/image:
+    post: { operationId: suggestTaskUpdateFromImage, summary: 根据通知截图生成字段级修改建议, tags: [AI], responses: { "200": { description: 分析完成 } } }
+  /ai/suggestions/{suggestionId}:
+    parameters: [ { $ref: "#/components/parameters/SuggestionId" } ]
+    patch: { operationId: updateAiSuggestion, summary: 编辑 AI 修改建议, tags: [AI], parameters: [ { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 修改成功 } } }
+    delete: { operationId: discardAiSuggestion, summary: 放弃 AI 修改建议, tags: [AI], parameters: [ { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 已放弃 } } }
+  /ai/suggestions/{suggestionId}/apply:
+    parameters: [ { $ref: "#/components/parameters/SuggestionId" } ]
+    post: { operationId: applyAiSuggestion, summary: 权限和版本复核后应用修改建议, tags: [AI], parameters: [ { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 应用成功 } } }
+  /governance/recent-spaces/{spaceId}/targets:
+    get:
+      operationId: recentReportTargets
+      parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+      responses: { "200": { description: 离开七天内可选的历史举报对象 } }
+  /governance/recent-spaces:
+    get: { operationId: listRecentSpaces, summary: 本人七天内离开的空间，仅供举报定位, tags: [Governance], responses: { "200": { description: 仅含空间编号、名称及离开时间 } } }
+  /governance/admin/{kind}/{id}/attachment:
+    get:
+      operationId: getReviewMaterial
+      summary: 管理员查看举报或申诉图片
+      tags: [Governance]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [reports, appeals] } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 审核材料，不缓存
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        "403": { description: 无审核权限 }
+        "404": { description: 附件不存在 }
+  /governance/me:
+    get: { operationId: getGovernanceRole, summary: 查询当前用户的平台治理角色, tags: [Governance], responses: { "200": { description: 查询成功 } } }
+  /governance/reports:
+    post: { operationId: submitGovernanceReport, summary: 提交举报并固定证据快照, tags: [Governance], responses: { "200": { description: 举报已受理 } } }
+  /governance/reports-with-attachment:
+    post: { operationId: submitGovernanceReportWithAttachment, summary: 提交带截图的举报, tags: [Governance], responses: { "200": { description: 举报已受理 } } }
+  /governance/reports/mine:
+    get: { operationId: listMyGovernanceReports, summary: 查询本人举报（含本人说明、处理时间及仍在空间内时可见的空间名称）, tags: [Governance], responses: { "200": { description: 查询成功 } } }
+  /governance/actions/mine:
+    get: { operationId: listMyModerationActions, summary: 查询影响本人的平台处置（含对象类型、仍在空间内时可见的空间名称，不返回举报人和原文）, tags: [Governance], responses: { "200": { description: 查询成功 } } }
+  /governance/admin/history:
+    get: { operationId: listGovernanceHistory, summary: 管理员查询已处理举报和申诉, tags: [Governance], responses: { "200": { description: 按审核时间倒序排列 }, "403": { description: 仅系统管理员可用 } } }
+  /governance/admin/reports:
+    get: { operationId: listPendingGovernanceReports, summary: 管理员查询待审核举报（含空间名称）, tags: [Governance], responses: { "200": { description: 查询成功 } } }
+  /governance/admin/reports/{reportId}/priority:
+    parameters: [ { $ref: "#/components/parameters/ReportId" } ]
+    patch: { operationId: adjustGovernanceReportPriority, summary: 管理员调整举报优先级并记录理由, tags: [Governance], responses: { "200": { description: 调整成功 } } }
+  /governance/admin/reports/{reportId}/review:
+    parameters: [ { $ref: "#/components/parameters/ReportId" } ]
+    post: { operationId: reviewGovernanceReport, summary: 审核举报并执行匹配的处置, tags: [Governance], responses: { "200": { description: 审核完成 } } }
+  /governance/appeals:
+    post: { operationId: submitGovernanceAppeal, summary: 对本人受到的处置提出申诉, tags: [Governance], responses: { "200": { description: 申诉已受理 } } }
+  /governance/appeals-with-attachment:
+    post: { operationId: submitGovernanceAppealWithAttachment, summary: 提交带截图的申诉, tags: [Governance], responses: { "200": { description: 申诉已受理 } } }
+  /governance/admin/appeals:
+    get: { operationId: listPendingGovernanceAppeals, summary: 管理员查询待复核申诉（含空间名称）, tags: [Governance], responses: { "200": { description: 查询成功 } } }
+  /governance/admin/appeals/{appealId}/review:
+    parameters: [ { $ref: "#/components/parameters/AppealId" } ]
+    post: { operationId: reviewGovernanceAppeal, summary: 非原审核人复核申诉, tags: [Governance], responses: { "200": { description: 复核完成 } } }
 components:
   parameters:
     SpaceId: { name: spaceId, in: path, required: true, schema: { type: string, format: uuid } }
     TaskId: { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
     IfMatch: { name: If-Match, in: header, required: true, schema: { type: integer, format: int64, minimum: 0 } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+    DraftId: { name: draftId, in: path, required: true, schema: { type: string, format: uuid } }
+    SuggestionId: { name: suggestionId, in: path, required: true, schema: { type: string, format: uuid } }
+    ReportId: { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
+    AppealId: { name: appealId, in: path, required: true, schema: { type: string, format: uuid } }
   schemas:
     RegisterAccountRequest:
       type: object
@@ -282,15 +489,20 @@ components:
         password:
           type: string
           format: password
-          minLength: 15
+          minLength: 8
           maxLength: 64
           writeOnly: true
         passwordConfirmation:
           type: string
           format: password
-          minLength: 15
+          minLength: 8
           maxLength: 64
           writeOnly: true
+        adminInviteCode:
+          type: string
+          writeOnly: true
+          maxLength: 64
+          description: 普通注册省略。邀请码错误、过期、已撤销或已使用时，拒绝整次注册。
     LoginRequest:
       type: object
       required: [username, password]
@@ -343,16 +555,16 @@ components:
       required: [oldPassword, newPassword, newPasswordConfirmation]
       properties:
         oldPassword: { type: string, format: password, writeOnly: true }
-        newPassword: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
-        newPasswordConfirmation: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
+        newPassword: { type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true }
+        newPasswordConfirmation: { type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true }
     ResetPasswordRequest:
       type: object
       required: [username, recoveryCode, newPassword, newPasswordConfirmation]
       properties:
         username: { type: string, minLength: 4, maxLength: 32 }
         recoveryCode: { type: string, writeOnly: true }
-        newPassword: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
-        newPasswordConfirmation: { type: string, format: password, minLength: 15, maxLength: 64, writeOnly: true }
+        newPassword: { type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true }
+        newPasswordConfirmation: { type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true }
     CredentialChangeResponse:
       type: object
       required: [data, traceId]
