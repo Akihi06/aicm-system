@@ -71,7 +71,7 @@ aicm:
     from: ${SMTP_FROM:${SMTP_USERNAME:}}
     demo: ${AICM_DEMO_MAIL:false}
   governance:
-    admin-username: ${AICM_ADMIN_USERNAME:}
+    super-admin-username: ${AICM_SUPER_ADMIN_USERNAME:}
   ai:
     base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
     model: ${OLLAMA_MODEL:qwen3-vl:4b-instruct-q4_K_M}

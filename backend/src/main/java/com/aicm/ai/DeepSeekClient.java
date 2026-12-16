@@ -35,21 +35,25 @@ public class DeepSeekClient {
     private final int limit;
     private volatile String lastResult = "尚未发起识别";
 
-    public DeepSeekClient(ObjectMapper mapper, JdbcTemplate db, @Value("${DEEPSEEK_API_KEY}") String key,
+    public DeepSeekClient(ObjectMapper mapper, JdbcTemplate db, @Value("${DEEPSEEK_API_KEY:}") String key,
                           @Value("${AICM_AI_DAILY_LIMIT:20}") int limit) {
         this.mapper = mapper;
         this.db = db;
         this.key = key.trim();
-        if (this.key.isEmpty() || this.key.contains("\n") || this.key.contains("\r"))
+        if ((this.key.isEmpty() && limit != 0) || this.key.contains("\n") || this.key.contains("\r"))
             throw new IllegalStateException("请配置服务端 DeepSeek 密钥");
         this.limit = limit;
     }
+
+    public boolean enabled() { return limit > 0; }
 
     public String status() { return lastResult; }
 
     // Runs on the inference worker, outside the caller's draft transaction. A cancelled
     // or failed HTTP call can still be billed. Reserve once, before sending, with no retries.
     void reserve() {
+        if (!enabled()) throw new TaskException("AI-DISABLED", HttpStatus.SERVICE_UNAVAILABLE,
+                "本站暂未开启云端识别，请手动录入事项。");
         var day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         db.update("INSERT INTO cloud_ai_daily_usage(usage_day, attempts) VALUES (?,0) "
                 + "ON DUPLICATE KEY UPDATE usage_day=usage_day", day);

@@ -47,6 +47,7 @@ public class DependencyHealthService {
     private record Models(java.util.List<Model> models) {}
 
     private DependencyStatus aiStatus() {
+        if (cloud != null && !cloud.enabled()) return new DependencyStatus("DISABLED", "云端识别未启用");
         if (cloud != null) return new DependencyStatus("CONFIGURED", "DeepSeek Flash · " + cloud.status());
         try {
             Models response = ollamaRestClient.get().uri("/api/tags").retrieve().body(Models.class);

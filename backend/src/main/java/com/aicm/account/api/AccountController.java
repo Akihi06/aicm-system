@@ -9,6 +9,8 @@ import com.aicm.account.application.RecoveryFailedException;
 import com.aicm.account.application.RegistrationResult;
 import com.aicm.account.domain.Account;
 import com.aicm.governance.AdminInvitationService;
+import com.aicm.governance.GovernanceService;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import com.aicm.shared.api.ApiResponse;
 import com.aicm.shared.trace.TraceContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class AccountController {
     private final AuditLog auditLog;
+    private final GovernanceService governance;
 
     private final AccountService accountService;
     private final AdminInvitationService invitations;
@@ -43,7 +46,8 @@ public class AccountController {
             new HttpSessionSecurityContextRepository();
 
     public AccountController(AccountService accountService, AuthRateLimiter rateLimiter,
-                             AdminInvitationService invitations, AuditLog auditLog) {
+                             AdminInvitationService invitations, AuditLog auditLog, GovernanceService governance) {
+        this.governance = governance;
         this.auditLog = auditLog;
         this.invitations = invitations;
         this.accountService = accountService;
@@ -75,7 +79,8 @@ public class AccountController {
         auditLog.record(account.id(), "LOGIN", "ACCOUNT", account.id());
         AccountPrincipal principal = new AccountPrincipal(account.id(), account.username(), account.credentialVersion());
         Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, List.of()
+                principal, null, List.of(new SimpleGrantedAuthority(
+                        governance.isAdmin(account.id()) ? "ROLE_ADMIN" : "ROLE_MEMBER"))
         );
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);

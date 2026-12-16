@@ -39,6 +39,11 @@ public class SecurityConfig {
                                 "/api/v1/csrf",
                                 "/actuator/health"
                         ).permitAll()
+                        .requestMatchers("/api/v1/governance/me").authenticated()
+                        .requestMatchers("/api/v1/governance/admin/**", "/api/v1/system/status").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/governance/**", "/api/v1/ai/**", "/api/v1/notifications/**",
+                                "/api/v1/private-tasks/**", "/api/v1/my-tasks/**", "/api/v1/tasks/**",
+                                "/api/v1/spaces/**", "/api/v1/invitations/**").hasRole("MEMBER")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint))

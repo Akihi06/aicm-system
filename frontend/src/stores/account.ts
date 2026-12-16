@@ -20,19 +20,21 @@ import { initializeCsrf, refreshCsrf } from '../api/csrf'
 export const useAccountStore = defineStore('account', {
   state: () => ({
     admin: false,
+    superAdmin: false,
     account: null as Account | null,
     loading: false,
     error: '',
     recovery: null as RecoveryCodeResult | null,
   }),
   actions: {
-    setSession(account: Account | null, admin = false) {
+    setSession(account: Account | null, admin = false, superAdmin = false) {
       if (this.account?.id !== account?.id || this.admin !== admin) {
         useCollaborationStore().$reset()
         usePrivateTasksStore().$reset()
       }
       this.account = account
       this.admin = admin
+      this.superAdmin = admin && superAdmin
     },
     async register(input: RegisterAccountInput) {
       await this.run(async () => {
@@ -64,13 +66,15 @@ export const useAccountStore = defineStore('account', {
       await this.run(async () => {
         const user = (await login(input)).data
         await refreshCsrf()
-        this.setSession(user, (await getRole()).systemAdmin)
+        const role = await getRole()
+        this.setSession(user, role.systemAdmin, role.superAdmin)
       })
     },
     async restore() {
       try {
         const user = (await getCurrentAccount()).data
-        this.setSession(user, (await getRole()).systemAdmin)
+        const role = await getRole()
+        this.setSession(user, role.systemAdmin, role.superAdmin)
       } catch {
         this.setSession(null)
       }

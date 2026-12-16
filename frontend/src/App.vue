@@ -14,7 +14,7 @@ const links = computed(() =>
         ['/admin', '举报审核'],
         ['/admin/appeals', '申诉复核'],
         ['/admin/history', '处理记录'],
-        ['/admin/invitations', '管理员邀请'],
+        ...(auth.superAdmin ? [['/admin/accounts', '管理员管理']] : []),
         ['/admin/status', '运行状态'],
       ]
     : [
@@ -34,7 +34,7 @@ const icons: Record<string, string> = {
   '/admin': 'M5 21V3m0 1c4-4 10 4 15 0v10c-5 4-11-4-15 0',
   '/admin/appeals': 'M9 5h11v14H9m0-12-5 5 5 5m-5-5h12',
   '/admin/history': 'M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l3 2',
-  '/admin/invitations': 'M13 21H3v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 4 2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M19 8v7m-3.5-3.5h7',
+  '/admin/accounts': 'M13 21H3v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 4 2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M19 8v7m-3.5-3.5h7',
   '/admin/status': 'M2 12h5l3-8 4 16 3-8h5',
 }
 const collaboration = useCollaborationStore()

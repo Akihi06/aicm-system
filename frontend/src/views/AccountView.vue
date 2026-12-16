@@ -201,7 +201,7 @@ function finishRecovery() {
       </h1>
 
       <section v-if="account.recovery" class="status-card" aria-live="polite">
-        <strong>{{ mode === 'register' ? (adminRegistration ? '系统管理员账号已创建' : '账号已创建') : '密码已更新' }}，请保存恢复码</strong>
+        <strong>{{ mode === 'register' ? (adminRegistration ? '普通管理员账号已创建' : '账号已创建') : '密码已更新' }}，请保存恢复码</strong>
         <code>{{ account.recovery.recoveryCode }}</code>
         <p>{{ account.recovery.recoveryCodeNotice }}</p>
         <p v-if="mode === 'register'">{{ !emailEnabled ? '注册后请保存恢复码。此站点暂不提供邮件找回。' : '登录后可在账号设置中绑定邮箱，增加一种找回方式。' }}</p>
@@ -238,7 +238,7 @@ function finishRecovery() {
 
       <div v-else-if="account.account && mode === 'change'" class="account-name">
         <strong>{{ account.account.username }}</strong
-        >　{{ account.admin ? '系统管理员' : '普通用户' }}
+        >　{{ account.superAdmin ? '超级管理员' : account.admin ? '普通管理员' : '普通用户' }}
       </div>
 
       <form v-if="!account.recovery && mode === 'login'" @submit.prevent="submitLogin">
@@ -360,13 +360,13 @@ function finishRecovery() {
               autocapitalize="off"
               :spellcheck="false"
               :disabled="account.loading"
-              placeholder="粘贴管理员发来的邀请码"
+              placeholder="粘贴超级管理员发来的邀请码"
             />
           </label>
           <small>此账号用于审核举报和申诉，不能管理个人事项。邀请码仅可使用一次。</small>
         </template>
         <button class="primary-button" :disabled="account.loading || !csrfReady" type="submit">
-          {{ account.loading ? '创建中…' : adminRegistration ? '注册为系统管理员' : '创建账号' }}
+          {{ account.loading ? '创建中…' : adminRegistration ? '注册为普通管理员' : '创建账号' }}
         </button>
       </form>
 

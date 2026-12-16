@@ -75,7 +75,7 @@ export interface Appeal {
   original_reviewer: string
   original_reason: string
 }
-export const getRole = () => request<{ systemAdmin: boolean }>('/api/v1/governance/me')
+export const getRole = () => request<{ systemAdmin: boolean; superAdmin: boolean }>('/api/v1/governance/me')
 export const listMyReports = () => request<Report[]>('/api/v1/governance/reports/mine')
 export const listMyActions = () => request<Action[]>('/api/v1/governance/actions/mine')
 export const submitReport = (
@@ -165,6 +165,23 @@ export interface PastTarget {
 }
 export const recentTargets = (id: string) =>
   request<PastTarget[]>('/api/v1/governance/recent-spaces/' + id + '/targets')
+
+export interface AdminAccount {
+  id: string
+  username: string
+  superAdmin: boolean
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt: string
+}
+const admins = '/api/v1/governance/admin/accounts'
+export const listAdmins = () => request<AdminAccount[]>(admins)
+export const setAdminEnabled = (id: string, enabled: boolean) =>
+  request<boolean>(admins + '/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled }),
+  })
+export const deleteAdmin = (id: string) =>
+  request<boolean>(admins + '/' + encodeURIComponent(id), { method: 'DELETE' })
 
 export interface AdminInvitation {
   id: string

@@ -35,6 +35,7 @@ class AccountControllerTest {
     @MockitoBean AccountService accountService;
     @MockitoBean com.aicm.audit.AuditLog auditLog;
     @MockitoBean AdminInvitationService invitations;
+    @MockitoBean com.aicm.governance.GovernanceService governance;
     @MockitoBean AuthRateLimiter authRateLimiter;
     private Account account;
 

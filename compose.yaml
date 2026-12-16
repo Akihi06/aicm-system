@@ -33,6 +33,7 @@ services:
       context: ./backend
     environment:
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-aicm}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      AICM_SUPER_ADMIN_USERNAME: ${AICM_SUPER_ADMIN_USERNAME:-}
       DB_USERNAME: ${MYSQL_USER:-aicm}
       DB_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
       OLLAMA_BASE_URL: http://ollama:11434

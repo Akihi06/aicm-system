@@ -18,7 +18,8 @@ const router = createRouter({
     { path: '/admin', component: AdminView, meta: { admin: true } },
     { path: '/admin/appeals', component: AdminView, meta: { admin: true } },
     { path: '/admin/history', component: AdminView, meta: { admin: true } },
-    { path: '/admin/invitations', component: AdminInvitationsView, meta: { admin: true } },
+    { path: '/admin/accounts', component: AdminInvitationsView, meta: { admin: true, superAdmin: true } },
+    { path: '/admin/invitations', redirect: '/admin/accounts' },
     { path: '/admin/status', component: AdminView, meta: { admin: true } },
     {
       path: '/account',
@@ -38,6 +39,7 @@ router.beforeEach(async to => {
   if (to.path === '/account') return true
   if (!auth.account) return '/account'
   if (to.meta.admin && !auth.admin) return '/tasks'
+  if (to.meta.superAdmin && !auth.superAdmin) return '/admin'
   if (!to.meta.admin && auth.admin) return '/admin'
   await initializeCsrf().catch(() => undefined)
   return true

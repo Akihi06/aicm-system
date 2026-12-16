@@ -39,7 +39,7 @@ public class AdminInvitationService {
 
     @Transactional
     public Issued issue(String issuer) {
-        governance.requireAdmin(issuer);
+        governance.requireSuperAdmin(issuer);
         byte[] bytes = new byte[18];
         random.nextBytes(bytes);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -56,7 +56,7 @@ public class AdminInvitationService {
 
     @Transactional(readOnly = true)
     public List<Entry> list(String issuer) {
-        governance.requireAdmin(issuer);
+        governance.requireSuperAdmin(issuer);
         return jdbc.query("""
                 SELECT i.invitation_id,i.created_at,i.expires_at,a.username,i.used_at,
                        CASE WHEN i.used_at IS NOT NULL THEN 'USED'
@@ -72,7 +72,7 @@ public class AdminInvitationService {
 
     @Transactional
     public void revoke(String issuer, UUID id) {
-        governance.requireAdmin(issuer);
+        governance.requireSuperAdmin(issuer);
         int count = jdbc.update("""
                 UPDATE admin_invitations SET revoked_at=CURRENT_TIMESTAMP(3)
                 WHERE invitation_id=? AND issuer_id=? AND used_at IS NULL AND revoked_at IS NULL
@@ -101,7 +101,7 @@ public class AdminInvitationService {
                 UPDATE admin_invitations i JOIN accounts a ON a.account_id=i.issuer_id
                 SET i.used_by=?,i.used_at=CURRENT_TIMESTAMP(3)
                 WHERE i.invitation_id=? AND i.used_at IS NULL AND i.revoked_at IS NULL
-                  AND i.expires_at>CURRENT_TIMESTAMP(3) AND a.platform_role='SYSTEM_ADMIN' AND a.status='ACTIVE'
+                  AND i.expires_at>CURRENT_TIMESTAMP(3) AND a.super_admin_slot=1 AND a.platform_role='SYSTEM_ADMIN' AND a.status='ACTIVE'
                 """, user, ids.get(0));
         if (consumed != 1) throw invalid();
         if (jdbc.update("UPDATE accounts SET platform_role='SYSTEM_ADMIN' WHERE account_id=? AND platform_role='USER'",
@@ -112,7 +112,7 @@ public class AdminInvitationService {
 
     private static TaskException invalid() {
         return new TaskException("ADMIN-INVITE-INVALID", HttpStatus.BAD_REQUEST,
-                "管理员邀请码无效或已失效，请核对或向管理员索取新码。");
+                "管理员邀请码无效或已失效，请核对或向超级管理员索取新码。");
     }
 
     private static byte[] digest(String code) {

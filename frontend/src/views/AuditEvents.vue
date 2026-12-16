@@ -9,6 +9,8 @@ const error = ref('')
 const labels: Record<string, string> = {
   LOGIN: '登录', LOGOUT: '退出登录', PASSWORD_CHANGED: '修改密码',
   AI_DRAFT_CONFIRMED: '确认 AI 草稿', AI_SUGGESTION_APPLIED: '应用 AI 建议',
+  SUPER_ADMIN_ASSIGNED: '指定超级管理员', ADMIN_ENABLED: '启用管理员',
+  ADMIN_DISABLED: '禁用管理员', ADMIN_DELETED: '删除管理员',
   ADMIN_INVITE_ISSUED: '生成管理员邀请', ADMIN_INVITE_REVOKED: '撤销管理员邀请',
   ADMIN_INVITE_ACCEPTED: '注册管理员', MEMBER_LEFT: '退出空间', MEMBER_JOINED: '加入空间',
   MEMBER_REMOVED: '移除成员', DISSOLVED: '解散空间', SPACE_UPDATED: '修改空间',
@@ -40,7 +42,7 @@ async function search() {
     <ul v-else>
       <li v-for="(row,i) in rows" :key="i">
         <time>{{ new Date(row.created_at).toLocaleString('zh-CN') }}</time>
-        <span>{{ row.username || '未认证' }} · {{ labels[row.operation_type] || row.operation_type }}
+        <span>{{ row.operation_type === 'SUPER_ADMIN_ASSIGNED' ? '系统初始化' : row.username || '未认证' }} · {{ labels[row.operation_type] || row.operation_type }}
           {{ targets[row.target_type] || '' }} · {{ row.outcome === 'SUCCESS' ? '成功' : '未通过' }}</span>
         <code>{{ row.trace_id || '历史记录无追踪号' }}</code>
       </li>

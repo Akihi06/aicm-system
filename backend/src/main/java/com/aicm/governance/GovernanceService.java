@@ -24,7 +24,21 @@ public class GovernanceService {
     @Autowired public GovernanceService(JdbcTemplate jdbc,ObjectMapper json){this(jdbc,json,Clock.systemUTC());}
     GovernanceService(JdbcTemplate jdbc,ObjectMapper json,Clock clock){this.jdbc=jdbc;this.json=json;this.clock=clock;}
 
-    public Map<String,Object> me(String userId){return Map.of("systemAdmin",isAdmin(userId));}
+    public Map<String,Object> me(String userId) {
+        return jdbc.queryForObject("""
+                SELECT platform_role='SYSTEM_ADMIN' AS admin_role, super_admin_slot=1 AS super_role
+                FROM accounts WHERE account_id=? AND status='ACTIVE'
+                """, (rs, row) -> Map.<String,Object>of("systemAdmin", rs.getBoolean("admin_role"),
+                        "superAdmin", rs.getBoolean("super_role")), userId);
+    }
+
+    public void requireSuperAdmin(String id) {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM accounts WHERE account_id=? AND super_admin_slot=1
+                  AND platform_role='SYSTEM_ADMIN' AND status='ACTIVE'
+                """, Long.class, id);
+        if (count == null || count != 1) throw forbidden("仅超级管理员可管理管理员账号和邀请");
+    }
     public record Material(byte[] content, String type) {}
 
     public Material material(String adminId, String kind, String id) {
@@ -229,7 +243,7 @@ public class GovernanceService {
         return target(space,type,id);
     }
     private Target target(String space,String type,String id){Map<String,Object>m;String affected=null;try{switch(type){case"SPACE"->{m=jdbc.queryForMap("SELECT space_id,name,description,status,creator_id,version FROM spaces WHERE space_id=?",id);if(!space.equals(id))throw forbidden("对象不属于该空间");affected=(String)m.get("creator_id");}case"MEMBER"->{m=jdbc.queryForMap("SELECT membership_id,space_id,user_id,role,joined_at,ended_at FROM space_members WHERE space_id=? AND user_id=?",space,id);affected=id;}case"TASK"->{m=jdbc.queryForMap("SELECT task_id,space_id,creator_id,title,requirement_text,due_at,overall_status,moderation_status,version FROM shared_tasks WHERE task_id=? AND space_id=?",id,space);affected=(String)m.get("creator_id");}case"COMMENT"->{m=jdbc.queryForMap("SELECT c.comment_id,t.space_id,c.author_id,c.content,c.created_at,c.moderation_status FROM task_comments c JOIN shared_tasks t ON t.task_id=c.task_id WHERE c.comment_id=? AND t.space_id=?",id,space);affected=(String)m.get("author_id");}default->throw bad("REPORT-TARGET","对象类型不合法");}}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new TaskException("REPORT-TARGET-404",HttpStatus.NOT_FOUND,"举报对象不存在或不属于该空间");}return new Target(m,affected);}
-    private boolean isAdmin(String id){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE account_id=? AND platform_role='SYSTEM_ADMIN' AND status='ACTIVE'",Integer.class,id);return n!=null&&n>0;}
+    public boolean isAdmin(String id){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE account_id=? AND platform_role='SYSTEM_ADMIN' AND status='ACTIVE'",Integer.class,id);return n!=null&&n>0;}
     public void requireAdmin(String id){if(!isAdmin(id))throw forbidden("仅系统管理员可执行此操作");}
     private Map<String,Object> requirePending(String id){try{return jdbc.queryForMap("SELECT * FROM governance_reports WHERE report_id=? AND report_status='PENDING'",id);}catch(Exception e){throw conflict("举报不存在或已被处理");}}
     private Map<String,Object> publicReport(Map<String,Object>r){Map<String,Object>m=new LinkedHashMap<>();for(String k:List.of("report_id","space_id","target_type","target_id","category","expected_action","priority","priority_reason","report_status","actual_action","review_reason","created_at","reviewed_at"))m.put(k,r.get(k));return m;}

@@ -32,6 +32,37 @@ paths:
           $ref: "#/components/responses/AccountConflict"
         "500":
           $ref: "#/components/responses/InternalError"
+  /governance/admin/accounts:
+    get:
+      operationId: listAdmins
+      summary: 查看未删除的两级管理员
+      tags: [Governance]
+      responses:
+        "200": { description: 管理员列表，每项包含 id、username、superAdmin、status 和 createdAt }
+        "403": { description: 仅限超级管理员 }
+  /governance/admin/accounts/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch:
+      operationId: setAdminEnabled
+      summary: 启用或禁用普通管理员并使旧登录失效
+      tags: [Governance]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200": { description: 已变更 }
+        "403": { description: 仅超级管理员可操作且不能修改自己 }
+        "409": { description: 目标不是可变更的普通管理员或状态已变化 }
+    delete:
+      operationId: deleteAdmin
+      summary: 永久停用普通管理员并从管理列表移除，保留历史记录
+      tags: [Governance]
+      responses:
+        "200": { description: 已删除 }
+        "403": { description: 仅超级管理员可操作且不能删除自己 }
+        "409": { description: 目标不是可删除的普通管理员 }
   /governance/admin/invitations:
     get:
       operationId: listAdminInvitations
@@ -39,14 +70,14 @@ paths:
       tags: [Governance]
       responses:
         "200": { description: 按签发时间倒序，含邀请编号、签发和到期时间、状态、使用人及使用时间 }
-        "403": { description: 仅限系统管理员 }
+        "403": { description: 仅限超级管理员 }
     post:
       operationId: issueAdminInvitation
       summary: 签发 24 小时有效的单次管理员邀请码
       tags: [Governance]
       responses:
         "201": { description: 仅本次响应返回 data.code，同时返回 data.id 和 data.expiresAt }
-        "403": { description: 仅限系统管理员 }
+        "403": { description: 仅限超级管理员 }
   /governance/admin/invitations/{id}:
     delete:
       operationId: revokeAdminInvitation
@@ -55,7 +86,7 @@ paths:
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
       responses:
         "200": { description: 已撤销 }
-        "403": { description: 仅限系统管理员 }
+        "403": { description: 仅限超级管理员 }
         "409": { description: 当前邀请不可撤销 }
   /sessions:
     post:
@@ -438,7 +469,7 @@ paths:
         "403": { description: 无审核权限 }
         "404": { description: 附件不存在 }
   /governance/me:
-    get: { operationId: getGovernanceRole, summary: 查询当前用户的平台治理角色, tags: [Governance], responses: { "200": { description: 查询成功 } } }
+    get: { operationId: getGovernanceRole, summary: 查询当前用户的平台治理角色, tags: [Governance], responses: { "200": { description: systemAdmin 表示拥有审核权限，superAdmin 表示额外拥有管理员管理权限 } } }
   /governance/reports:
     post: { operationId: submitGovernanceReport, summary: 提交举报并固定证据快照, tags: [Governance], responses: { "200": { description: 举报已受理 } } }
   /governance/reports-with-attachment:

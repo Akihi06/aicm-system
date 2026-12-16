@@ -33,6 +33,14 @@ class DeepSeekClientTest {
         assertEquals("截图", payload.at("/messages/1/content/1/text").asText());
     }
 
+    @Test void disabledModeNeedsNoKeyAndNeverUsesQuota() {
+        var disabled = new DeepSeekClient(mapper, jdbc, "", 0);
+        assertFalse(disabled.enabled());
+        assertEquals("AI-DISABLED", assertThrows(TaskException.class, disabled::reserve).code());
+        verifyNoInteractions(jdbc);
+        assertThrows(IllegalStateException.class, () -> new DeepSeekClient(mapper, jdbc, "", 20));
+    }
+
     @Test void noQuotaStopsBeforeHttp() {
         assertEquals("AI-DAILY-LIMIT", assertThrows(TaskException.class, api::reserve).code());
     }

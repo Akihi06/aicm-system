@@ -3,6 +3,8 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import * as api from '../api/governance'
 import { confirmAction } from './confirmAction'
 
+const admins = ref<api.AdminAccount[]>([])
+const feedback = ref('')
 const invitations = ref<api.AdminInvitation[]>([])
 const issued = ref<api.IssuedInvitation | null>(null)
 const busy = ref(false)
@@ -17,7 +19,9 @@ async function refresh(action?: () => Promise<void>) {
   error.value = ''
   try {
     await action?.()
-    invitations.value = await api.listAdminInvitations()
+    const [accounts, records] = await Promise.all([api.listAdmins(), api.listAdminInvitations()])
+    admins.value = accounts
+    invitations.value = records
     if (!invitations.value.some(i => i.id === issued.value?.id && i.status === 'ACTIVE')) {
       issued.value = null
     }
@@ -26,6 +30,22 @@ async function refresh(action?: () => Promise<void>) {
   } finally {
     busy.value = false
   }
+}
+
+async function change(item: api.AdminAccount, action: '启用' | '禁用' | '删除') {
+  const messages = {
+    启用: '该管理员可重新登录，继续审核举报和处理申诉。',
+    禁用: '现有登录将失效。重新启用前，该管理员无法登录。',
+    删除: '账号将永久停用，无法恢复或重新注册同名账号。历史审核记录会保留。',
+  }
+  if (busy.value || item.superAdmin) return
+  if (!await confirmAction(action + '管理员「' + item.username + '」？', messages[action], action)) return
+  await refresh(async () => {
+    feedback.value = ''
+    if (action === '删除') await api.deleteAdmin(item.id)
+    else await api.setAdminEnabled(item.id, action === '启用')
+    feedback.value = '已' + action + '管理员「' + item.username + '」'
+  })
 }
 
 function issue() {
@@ -64,10 +84,37 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <main class="desk invites">
     <div class="page-line">
-      <h1>管理员邀请</h1>
+      <h1>管理员管理</h1>
+      <button class="ghost-button" :disabled="busy" @click="refresh()">刷新列表</button>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-else-if="feedback" role="status">{{ feedback }}</p>
+    <p v-if="busy && !admins.length">正在加载管理员…</p>
+    <article v-for="item in admins" :key="item.id" class="entry account-row">
+      <div>
+        <strong>{{ item.username }}</strong>
+        <small>{{ item.superAdmin ? '超级管理员 · 我' : '普通管理员' }}</small>
+      </div>
+      <div>
+        <strong :class="{ active: item.status === 'ACTIVE' }">
+          {{ item.status === 'ACTIVE' ? '已启用' : '已禁用' }}
+        </strong>
+        <small>注册于 {{ format(item.createdAt) }}</small>
+      </div>
+      <div v-if="!item.superAdmin" class="controls">
+        <button class="ghost-button" :disabled="busy"
+          @click="change(item, item.status === 'ACTIVE' ? '禁用' : '启用')">
+          {{ item.status === 'ACTIVE' ? '禁用' : '启用' }}
+        </button>
+        <button class="ghost-button remove" :disabled="busy" @click="change(item, '删除')">删除</button>
+      </div>
+    </article>
+
+    <div class="page-line">
+      <h2>邀请普通管理员</h2>
       <button class="primary-button" :disabled="busy || !!issued" @click="issue">生成邀请码</button>
     </div>
-    <p>请只邀请可信任的人。对方在注册页选择「使用管理员邀请码」，即可创建系统管理员账号。</p>
+    <p>受邀人可在注册页选择「使用管理员邀请码」创建普通管理员账号，获得举报审核和申诉复核权限。</p>
     <p>每个码 24 小时内有效，仅限一个新账号使用。</p>
 
     <section v-if="issued" class="issued" aria-live="polite">
@@ -84,10 +131,8 @@ onUnmounted(() => clearInterval(timer))
 
     <div class="page-line">
       <h2>我发出的邀请</h2>
-      <button class="ghost-button" :disabled="busy" @click="refresh()">刷新记录</button>
     </div>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-else-if="!invitations.length">{{ busy ? '正在加载…' : '还没有发出邀请。' }}</p>
+    <p v-if="!error && !invitations.length">{{ busy ? '正在加载…' : '还没有发出邀请。' }}</p>
     <article v-for="item in invitations" :key="item.id" class="entry">
       <div>
         <strong>邀请 {{ item.id.slice(0, 8) }}</strong>
@@ -118,7 +163,11 @@ code { user-select: all; overflow-wrap: anywhere; font-size: 18px; }
 .entry { display: grid; grid-template-columns: 1fr 1fr 90px; align-items: center; gap: 12px; padding: 18px 0; border-top: 1px solid var(--line); }
 .entry small { display: block; margin-top: 6px; overflow-wrap: anywhere; }
 .active { color: var(--accent); }
+.account-row { grid-template-columns: minmax(0,1fr) 1fr 160px; overflow-wrap: anywhere; }
+.controls { display: flex; gap: 10px; justify-content: flex-end; }
+.controls .remove { color: #ae322a; }
 @media (max-width: 650px) {
+  .account-row .controls { grid-area: 1 / 2 / 3 / 3; flex-direction: column; }
   .entry { grid-template-columns: 1fr auto; }
   .entry div { grid-column: 1; }
   .entry button { grid-area: 1 / 2 / 3 / 3; }

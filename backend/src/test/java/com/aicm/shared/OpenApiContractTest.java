@@ -24,6 +24,7 @@ class OpenApiContractTest {
                     "/spaces", "/tasks", "/notifications", "/spaces/{spaceId}/changes",
                     "/private-tasks", "/my-tasks", "/ai/extract/text", "/ai/extract/image",
                     "/ai/suggestions/image", "/governance/reports", "/governance/appeals",
+                    "/governance/admin/accounts", "/governance/admin/accounts/{id}",
                     "/governance/admin/invitations", "/governance/admin/invitations/{id}");
         }
     }
