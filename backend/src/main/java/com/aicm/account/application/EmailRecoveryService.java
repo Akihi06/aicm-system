@@ -24,6 +24,7 @@ public class EmailRecoveryService {
     private final JdbcTemplate jdbc;
     private final JavaMailSender sender;
     private final BrevoSender brevo;
+    private final AppsScriptSender gmail;
     private final String from;
     private final boolean enabled;
     private final boolean demo;
@@ -33,14 +34,16 @@ public class EmailRecoveryService {
             new ArrayBlockingQueue<>(32));
 
     public EmailRecoveryService(AccountService accounts, JdbcTemplate jdbc, JavaMailSender sender, BrevoSender brevo,
-            PasswordEncoder encoder, AuthRateLimiter limiter, @Value("${spring.mail.host:}") String host,
+            AppsScriptSender gmail, PasswordEncoder encoder, AuthRateLimiter limiter, @Value("${spring.mail.host:}") String host,
             @Value("${aicm.mail.from:}") String from, @Value("${aicm.mail.demo:false}") boolean demo) {
         this.accounts = accounts;
         this.jdbc = jdbc;
         this.sender = sender;
         this.from = from;
         this.brevo = brevo;
-        this.enabled = !from.isBlank() && (!host.isBlank() || (!demo && brevo.configured()));
+        this.gmail = gmail;
+        this.enabled = (!demo && gmail.configured()) ||
+                (!from.isBlank() && (!host.isBlank() || (!demo && brevo.configured())));
         this.demo = demo;
         this.codes = new EmailChallenges(encoder, Clock.systemUTC());
         this.limiter = limiter;
@@ -80,7 +83,8 @@ public class EmailRecoveryService {
         String code = codes.issue(target.owner(), purpose, email);
         mail.setText("你正在" + action + "。验证码为 " + code + "，5 分钟内有效，仅限使用一次。请勿转发。");
         try {
-            if (!demo && brevo.configured()) brevo.send(mail);
+            if (!demo && gmail.configured()) gmail.send(email, purpose, code);
+            else if (!demo && brevo.configured()) brevo.send(mail);
             else sender.send(mail);
         } catch (MailException ex) {
             throw new CredentialVerificationException("邮件投递失败，请稍后重试或使用恢复码");
