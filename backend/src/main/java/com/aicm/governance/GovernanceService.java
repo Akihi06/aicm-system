@@ -87,13 +87,16 @@ public class GovernanceService {
                 """,spaceId,userId,end,start,spaceId,userId,end,spaceId,end,userId,userId,start,userId,end,spaceId,start,end,userId);
     }
 
+    // Avoid correlated subqueries in outer join conditions for TiDB compatibility.
+    // Membership is unique per (space_id, user_id). Keep the history row after departure,
+    // but only resolve the space name through the viewer's active membership.
     public List<Map<String,Object>> myReports(String userId){return jdbc.queryForList("""
             SELECT r.report_id,r.space_id,s.name AS space_name,r.target_type,r.target_id,r.category,
                    r.description_text,r.expected_action,r.priority,r.report_status,r.actual_action,
                    r.review_reason,r.created_at,r.reviewed_at
             FROM governance_reports r
-            LEFT JOIN spaces s ON s.space_id=r.space_id AND EXISTS (
-                SELECT 1 FROM space_members m WHERE m.space_id=s.space_id AND m.user_id=r.reporter_id AND m.ended_at IS NULL)
+            LEFT JOIN space_members m ON m.space_id=r.space_id AND m.user_id=r.reporter_id AND m.ended_at IS NULL
+            LEFT JOIN spaces s ON s.space_id=m.space_id
             WHERE r.reporter_id=? ORDER BY r.created_at DESC,r.report_id
             """,userId);}
     public List<Map<String,Object>> myActions(String userId){return jdbc.queryForList("""
@@ -101,8 +104,8 @@ public class GovernanceService {
                    r.target_type,s.name AS space_name,p.appeal_id,p.appeal_status,p.recovery_result,p.review_reason AS appeal_reason
             FROM moderation_actions a LEFT JOIN governance_appeals p ON p.action_id=a.action_id
             JOIN governance_reports r ON r.report_id=a.report_id
-            LEFT JOIN spaces s ON s.space_id=r.space_id AND EXISTS (
-                SELECT 1 FROM space_members m WHERE m.space_id=s.space_id AND m.user_id=a.affected_user_id AND m.ended_at IS NULL)
+            LEFT JOIN space_members m ON m.space_id=r.space_id AND m.user_id=a.affected_user_id AND m.ended_at IS NULL
+            LEFT JOIN spaces s ON s.space_id=m.space_id
             WHERE a.affected_user_id=? ORDER BY a.created_at DESC
             """,userId);}
 
