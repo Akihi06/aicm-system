@@ -11,7 +11,7 @@ public class AuthRateLimiter {
     private final ConcurrentHashMap<String,Attempt> attempts=new ConcurrentHashMap<>(); private final Clock clock=Clock.systemUTC();
     public void check(String flow,String username,String address){String key=key(flow,username,address);Attempt a=attempts.get(key);Instant now=clock.instant();if(a!=null&&a.blockedUntil!=null&&a.blockedUntil.isAfter(now))throw new AuthenticationRateLimitException(switch (flow) {
             case "RECOVERY" -> "恢复尝试过多，请15分钟后重试";
-            case "SEND_EMAIL" -> "验证码请求过多，请15分钟后重试";
+            case "SEND_EMAIL", "REGISTER_EMAIL" -> "验证码请求过多，请15分钟后重试";
             case "BIND" -> "密码验证尝试过多，请15分钟后重试";
             default -> "登录尝试过多，请15分钟后重试";
         });if(a!=null&&a.windowStart.plusSeconds(WINDOW_SECONDS).isBefore(now))attempts.remove(key,a);}

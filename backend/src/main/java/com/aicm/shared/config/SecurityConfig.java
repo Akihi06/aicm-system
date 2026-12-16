@@ -34,6 +34,7 @@ public class SecurityConfig {
                                 "/api/v1/accounts",
                                 "/api/v1/sessions",
                                 "/api/v1/accounts/password-resets",
+                                "/api/v1/accounts/registration/codes",
                                 "/api/v1/accounts/email-resets/codes",
                                 "/api/v1/accounts/email-resets",
                                 "/api/v1/csrf",

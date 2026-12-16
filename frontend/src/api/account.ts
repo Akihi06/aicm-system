@@ -24,6 +24,8 @@ export interface RegisterAccountInput {
   password: string
   passwordConfirmation: string
   adminInviteCode?: string
+  email?: string
+  emailCode?: string
 }
 
 export interface LoginInput {
@@ -102,6 +104,11 @@ export interface EmailStatus {
   maskedEmail: string
 }
 export const emailStatus = () => request<EmailStatus>('/api/v1/accounts/current/email')
+export const sendRegistrationCode = (username: string, email: string) =>
+  request<{ sent: boolean }>('/api/v1/accounts/registration/codes', {
+    method: 'POST',
+    body: JSON.stringify({ username, email }),
+  })
 export const sendBindingCode = (email: string, password: string) =>
   request<{ sent: boolean }>('/api/v1/accounts/current/email/codes', {
     method: 'POST',

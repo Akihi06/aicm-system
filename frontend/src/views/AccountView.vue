@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RecoveryEmail from './RecoveryEmail.vue'
-import { sendResetCode } from '../api/account'
-import { onUnmounted, onMounted, reactive, ref } from 'vue'
+import { sendRegistrationCode, sendResetCode } from '../api/account'
+import { computed, onUnmounted, onMounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
 import { initializeCsrf, refreshCsrf, emailEnabled } from '../api/csrf'
 
@@ -19,6 +19,36 @@ function setAdminRegistration(enabled: boolean) {
   account.error = ''
 }
 const registerForm = reactive({ username: '', password: '', passwordConfirmation: '' })
+const registerEmail = ref('')
+const registerCode = ref('')
+const skipEmail = ref(false)
+const bindNow = computed(() => emailEnabled.value && !skipEmail.value)
+const registerWait = ref(0)
+const usernameInput = ref<HTMLInputElement>()
+const emailInput = ref<HTMLInputElement>()
+
+function clearRegistrationCode() {
+  registerCode.value = codeStatus.value = account.error = ''
+}
+function toggleRegistrationEmail() {
+  skipEmail.value = !skipEmail.value
+  clearRegistrationCode()
+}
+async function requestRegistrationCode() {
+  if (codeBusy.value || registerWait.value || !usernameInput.value?.reportValidity() ||
+      !emailInput.value?.reportValidity()) return
+  clearRegistrationCode()
+  codeBusy.value = true
+  try {
+    await sendRegistrationCode(registerForm.username, registerEmail.value)
+    registerWait.value = 60
+    codeStatus.value = '已发送绑定邮件，验证码 5 分钟内有效。'
+  } catch (e) {
+    account.error = e instanceof Error ? e.message : '发送失败，请稍后重试'
+  } finally {
+    codeBusy.value = false
+  }
+}
 const resetForm = reactive({
   username: '',
   recoveryCode: '',
@@ -36,6 +66,7 @@ const codeBusy = ref(false)
 const remaining = ref(0)
 const timer = window.setInterval(() => {
   if (remaining.value) remaining.value--
+  if (registerWait.value) registerWait.value--
 }, 1000)
 onUnmounted(() => clearInterval(timer))
 function selectMethod(method: 'email' | 'offline') {
@@ -61,6 +92,9 @@ function togglePasswordVisibility(field: string) {
 }
 
 function switchMode(nextMode: 'login' | 'register' | 'reset') {
+  if (mode.value === nextMode || codeBusy.value || account.loading) return
+  skipEmail.value = false
+  registerEmail.value = registerCode.value = ''
   for (const key of Object.keys(passwordVisibility)) passwordVisibility[key] = false
   if (nextMode === 'reset') resetForm.username = loginForm.username
   loginForm.password = registerForm.password = registerForm.passwordConfirmation = ''
@@ -78,7 +112,7 @@ onMounted(async () => {
   try {
     if (account.account) await initializeCsrf()
     else await refreshCsrf()
-    if (!emailEnabled.value) recoveryMethod.value = 'offline'
+    recoveryMethod.value = emailEnabled.value ? 'email' : 'offline'
     csrfReady.value = true
   } catch {
     account.error = '安全令牌初始化失败，请刷新页面后重试'
@@ -118,6 +152,7 @@ async function submitReset() {
 }
 
 async function submitRegistration() {
+  if (codeBusy.value || account.loading || !csrfReady.value) return
   try {
     if (adminRegistration.value && !adminInviteCode.value) {
       account.error = '请输入管理员邀请码'
@@ -125,8 +160,10 @@ async function submitRegistration() {
     }
     await account.register({
       ...registerForm,
+      ...(bindNow.value ? { email: registerEmail.value, emailCode: registerCode.value } : {}),
       adminInviteCode: adminRegistration.value ? adminInviteCode.value : undefined,
     })
+    registerCode.value = registerEmail.value = codeStatus.value = ''
     adminInviteCode.value = registerForm.password = registerForm.passwordConfirmation = ''
     loginForm.username = registerForm.username
   } catch {
@@ -204,7 +241,10 @@ function finishRecovery() {
         <strong>{{ mode === 'register' ? (adminRegistration ? '普通管理员账号已创建' : '账号已创建') : '密码已更新' }}，请保存恢复码</strong>
         <code>{{ account.recovery.recoveryCode }}</code>
         <p>{{ account.recovery.recoveryCodeNotice }}</p>
-        <p v-if="mode === 'register'">{{ !emailEnabled ? '注册后请保存恢复码。此站点暂不提供邮件找回。' : '登录后可在账号设置中绑定邮箱，增加一种找回方式。' }}</p>
+        <p v-if="mode === 'register'">
+          {{ bindNow ? '邮箱已绑定，忘记密码时可使用邮箱验证码。'
+            : emailEnabled ? '登录后可在账号设置中绑定邮箱，方便找回密码。' : '此站点暂不提供邮件找回。' }}
+        </p>
         <button type="button" @click="finishRecovery">我已保存，返回登录</button>
       </section>
 
@@ -216,7 +256,7 @@ function finishRecovery() {
       >
         <button
           type="button"
-          :disabled="account.loading"
+          :disabled="account.loading || codeBusy"
           role="tab"
           :aria-selected="mode === 'login'"
           :class="{ active: mode === 'login' }"
@@ -226,7 +266,7 @@ function finishRecovery() {
         </button>
         <button
           type="button"
-          :disabled="account.loading"
+          :disabled="account.loading || codeBusy"
           role="tab"
           :aria-selected="mode === 'register'"
           :class="{ active: mode === 'register' }"
@@ -283,18 +323,52 @@ function finishRecovery() {
 
       <form
         v-else-if="!account.recovery && !account.account && mode === 'register'"
+        class="registration-form"
         @submit.prevent="submitRegistration"
       >
         <small>账号为 4 至 32 位字母、数字或下划线。密码为 8 至 64 个字符。</small>
         <label
           >账号<input
+            ref="usernameInput"
             v-model.trim="registerForm.username"
+            :disabled="codeBusy || account.loading"
+            @input="clearRegistrationCode"
             required
             minlength="4"
             maxlength="32"
             pattern="[A-Za-z0-9_]+"
             autocomplete="username"
         /></label>
+        <div v-if="emailEnabled && csrfReady" class="auth-field">
+          <div class="email-row">
+            <label v-if="bindNow" for="register-email">邮箱</label>
+            <span v-else>暂不绑定邮箱</span>
+            <button type="button" class="auth-text-action" :disabled="codeBusy || account.loading"
+                    @click="toggleRegistrationEmail">
+              {{ bindNow ? '稍后绑定邮箱' : '现在绑定' }}
+            </button>
+          </div>
+          <template v-if="bindNow">
+            <input id="register-email" ref="emailInput" v-model.trim="registerEmail"
+                   type="email" required maxlength="254" autocomplete="email"
+                   :placeholder="demoMailbox ? 'student@aicm.test' : '推荐绑定，用于找回密码'"
+                   :disabled="codeBusy || account.loading" @input="clearRegistrationCode" />
+            <label for="register-code">邮箱验证码</label>
+            <div class="email-row">
+              <input id="register-code" v-model.trim="registerCode" required maxlength="6"
+                     pattern="[0-9]{6}" autocomplete="one-time-code" inputmode="numeric"
+                     placeholder="6 位数字" :disabled="codeBusy || account.loading" />
+              <button type="button" class="ghost-button"
+                      :disabled="codeBusy || account.loading || !!registerWait"
+                      @click="requestRegistrationCode">
+                {{ codeBusy ? '发送中…' : registerWait ? registerWait + ' 秒后重发' : '发送验证码' }}
+              </button>
+            </div>
+            <small v-if="codeStatus" role="status">{{ codeStatus }}</small>
+            <small v-if="demoMailbox">仅支持 @aicm.test 测试地址。<a :href="demoMailbox" target="_blank" rel="noopener">查看模拟收件箱</a></small>
+          </template>
+          <small v-else>请保存注册后的恢复码。登录后可在账号设置中绑定邮箱。</small>
+        </div>
         <div class="auth-field">
           <label for="register-password">密码</label>
           <div class="password-input">
@@ -365,7 +439,7 @@ function finishRecovery() {
           </label>
           <small>此账号用于审核举报和申诉，不能管理个人事项。邀请码仅可使用一次。</small>
         </template>
-        <button class="primary-button" :disabled="account.loading || !csrfReady" type="submit">
+        <button class="primary-button" :disabled="account.loading || codeBusy || !csrfReady" type="submit">
           {{ account.loading ? '创建中…' : adminRegistration ? '注册为普通管理员' : '创建账号' }}
         </button>
       </form>

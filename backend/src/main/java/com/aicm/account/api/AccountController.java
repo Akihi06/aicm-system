@@ -8,7 +8,7 @@ import com.aicm.account.application.AuthenticationFailedException;
 import com.aicm.account.application.RecoveryFailedException;
 import com.aicm.account.application.RegistrationResult;
 import com.aicm.account.domain.Account;
-import com.aicm.governance.AdminInvitationService;
+import com.aicm.account.application.RegistrationService;
 import com.aicm.governance.GovernanceService;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import com.aicm.shared.api.ApiResponse;
@@ -40,16 +40,16 @@ public class AccountController {
     private final GovernanceService governance;
 
     private final AccountService accountService;
-    private final AdminInvitationService invitations;
+    private final RegistrationService registrations;
     private final AuthRateLimiter rateLimiter;
     private final HttpSessionSecurityContextRepository securityContextRepository =
             new HttpSessionSecurityContextRepository();
 
     public AccountController(AccountService accountService, AuthRateLimiter rateLimiter,
-                             AdminInvitationService invitations, AuditLog auditLog, GovernanceService governance) {
+                             RegistrationService registrations, AuditLog auditLog, GovernanceService governance) {
         this.governance = governance;
         this.auditLog = auditLog;
-        this.invitations = invitations;
+        this.registrations = registrations;
         this.accountService = accountService;
         this.rateLimiter = rateLimiter;
     }
@@ -57,10 +57,8 @@ public class AccountController {
     @PostMapping("/accounts")
     @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<RegisterAccountResponse> register(@Valid @RequestBody RegisterAccountRequest request) {
-        RegistrationResult result = request.adminInviteCode() == null
-                ? accountService.register(request.username(), request.password(), request.passwordConfirmation())
-                : invitations.register(request.username(), request.password(), request.passwordConfirmation(),
-                                       request.adminInviteCode());
+        RegistrationResult result = registrations.register(request.username(), request.password(),
+                request.passwordConfirmation(), request.adminInviteCode(), request.email(), request.emailCode());
         return ApiResponse.success(RegisterAccountResponse.from(result), TraceContext.current());
     }
 

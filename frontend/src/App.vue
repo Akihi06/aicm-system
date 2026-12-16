@@ -4,10 +4,25 @@ import { unreadNotificationCount } from './api/collaboration'
 import { computed, ref, watch, onUnmounted, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAccountStore } from './stores/account'
+import { emailStatus } from './api/account'
 
 const auth = useAccountStore()
 const router = useRouter()
 const route = useRoute()
+const suggestEmail = ref(false)
+watch(() => auth.account?.id, async id => {
+  suggestEmail.value = false
+  if (!id) return
+  try {
+    const { data } = await emailStatus()
+    if (auth.account?.id === id) suggestEmail.value = data.enabled && !data.maskedEmail
+  } catch {
+    // A missing reminder must never block login.
+  }
+})
+watch(() => route.path, path => {
+  if (path === '/account') suggestEmail.value = false
+})
 const links = computed(() =>
   auth.admin
     ? [
@@ -150,6 +165,11 @@ async function logout() {
         </div>
       </div>
     </header>
+    <aside v-if="auth.account && suggestEmail && route.path !== '/account'" class="email-reminder">
+      <span>绑定邮箱后，忘记密码也能用验证码找回。</span>
+      <RouterLink to="/account">去绑定</RouterLink>
+      <button type="button" class="auth-text-action" @click="suggestEmail = false">稍后再说</button>
+    </aside>
     <RouterView :key="route.fullPath + ':' + sessionVersion" />
   </div>
 </template>

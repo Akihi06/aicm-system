@@ -22,6 +22,8 @@ public class EmailRecoveryController {
     record Binding(@NotBlank @Email @Size(max=254) String email, @NotBlank @Size(max=128) String password) {}
     record Verification(@NotBlank @Email @Size(max=254) String email, @NotBlank @Pattern(regexp="[0-9]{6}") String code) {}
     record Request(@NotBlank @Pattern(regexp="[A-Za-z0-9_]{4,32}") String username) {}
+    record Registration(@NotBlank @Pattern(regexp="[A-Za-z0-9_]{4,32}") String username,
+                        @NotBlank @Email @Size(max=254) String email) {}
     record Reset(@NotBlank @Pattern(regexp="[A-Za-z0-9_]{4,32}") String username,
                  @NotBlank @Pattern(regexp="[0-9]{6}") String code,
                  @NotBlank @Size(max=128) String newPassword, @NotBlank @Size(max=128) String newPasswordConfirmation) {}
@@ -29,6 +31,12 @@ public class EmailRecoveryController {
     @GetMapping("/current/email")
     ApiResponse<?> status(@AuthenticationPrincipal AccountPrincipal user) {
         return ApiResponse.success(service.status(user.username()), TraceContext.current());
+    }
+
+    @PostMapping("/registration/codes")
+    ApiResponse<?> sendRegistration(@Valid @RequestBody Registration input, HttpServletRequest request) {
+        service.sendRegistration(input.username(), input.email(), request.getRemoteAddr());
+        return ApiResponse.success(Map.of("sent", true), TraceContext.current());
     }
 
     @PostMapping("/current/email/codes")

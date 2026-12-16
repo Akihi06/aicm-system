@@ -77,7 +77,7 @@ function editEmail() {
       </button>
     </div>
     <p v-if="status">
-      {{ status.maskedEmail ? '已绑定 ' + status.maskedEmail : '尚未绑定邮箱'
+      {{ status.maskedEmail ? '已绑定 ' + status.maskedEmail : status.enabled ? '建议绑定邮箱，忘记密码时可通过验证码找回。' : '尚未绑定邮箱'
       }}{{ status.enabled ? '' : '。邮件服务未配置，目前可用恢复码找回密码。' }}
     </p>
     <p v-if="status?.demo && editing">

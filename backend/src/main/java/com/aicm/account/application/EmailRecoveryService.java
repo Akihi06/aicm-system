@@ -10,6 +10,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
@@ -87,8 +88,27 @@ public class EmailRecoveryService {
             else if (!demo && brevo.configured()) brevo.send(mail);
             else sender.send(mail);
         } catch (MailException ex) {
-            throw new CredentialVerificationException("邮件投递失败，请稍后重试或使用恢复码");
+            throw new CredentialVerificationException(purpose == Purpose.RESET
+                    ? "邮件投递失败，请稍后重试或使用恢复码" : "验证码发送失败，请稍后重试");
         }
+    }
+
+    // Registration is also a binding email, but its owner can never match an existing account UUID.
+    private static Owner registrationOwner(String username, String email) {
+        return new Owner("register:" + username.toLowerCase(Locale.ROOT) + ":" + email, 0, 0);
+    }
+
+    public void sendRegistration(String username, String email, String ip) {
+        checkEnabled();
+        limiter.check("REGISTER_EMAIL", "", ip);
+        limiter.failure("REGISTER_EMAIL", "", ip);
+        String normalized = email.toLowerCase(Locale.ROOT);
+        send(new Address(registrationOwner(username, normalized), normalized), Purpose.BIND, normalized);
+    }
+
+    void verifyRegistration(String username, String email, String code) {
+        checkEnabled();
+        codes.consume(registrationOwner(username, email), Purpose.BIND, email, code);
     }
 
     public void sendBinding(String username, String password, String email, String ip) {
@@ -103,16 +123,34 @@ public class EmailRecoveryService {
             throw new CredentialVerificationException("当前密码不正确");
         }
         limiter.success("BIND", username, ip);
-        send(target, Purpose.BIND, email);
+        send(target, Purpose.BIND, email.toLowerCase(Locale.ROOT));
     }
 
     @Transactional
     public Status bind(String username, String email, String code) {
         Address target = address(username, true);
-        codes.consume(target.owner(), Purpose.BIND, email, code);
-        jdbc.update("UPDATE accounts SET recovery_email=?,email_revision=email_revision+1 WHERE account_id=?",
-                email, target.owner().id());
+        String normalized = email.toLowerCase(Locale.ROOT);
+        codes.consume(target.owner(), Purpose.BIND, normalized, code);
+        saveVerifiedEmail(target.owner().id(), normalized);
         return status(username);
+    }
+
+    void saveVerifiedEmail(String accountId, String email) {
+        // Check mixed-case legacy data even on case-sensitive databases. The index covers races.
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM accounts WHERE LOWER(recovery_email)=? AND account_id<>?)",
+                Boolean.class, email, accountId))) throw emailConflict();
+        try {
+            int rows = jdbc.update("UPDATE accounts SET recovery_email=?,email_revision=email_revision+1 WHERE account_id=?",
+                    email, accountId);
+            if (rows != 1) throw EmailChallenges.invalid();
+        } catch (DuplicateKeyException ex) {
+            throw emailConflict();
+        }
+    }
+
+    private static AccountConflictException emailConflict() {
+        return new AccountConflictException("该邮箱已绑定其他账号，请更换邮箱或找回原账号密码");
     }
 
     public void requestReset(String username, String ip) {

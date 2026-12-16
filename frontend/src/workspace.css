@@ -150,6 +150,13 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline
 .auth-card .email-row button { white-space:nowrap; width:auto; margin:0; }
 .auth-card .email-row .auth-text-action { padding:4px; }
 .auth-card .email-row .ghost-button { padding:10px 12px; font-size:13px; }
+.auth-card .registration-form { gap:12px; }
+.registration-form .email-row .auth-text-action { font-size:13px; }
+.registration-form .auth-field { min-width:0; }
+.registration-form .auth-form-tools { margin-top:0; }
+.registration-form [role=status] { color:var(--accent); }
+.email-reminder { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; justify-content:center; padding:10px 6%; font-size:13px; color:#305956; background:#edf7f5; }
+.email-reminder a { color:var(--accent); font-weight:600; }
 .email-settings { display:grid; gap:10px; }
 .email-settings p.error { color:#ad3428; }
 .reset-methods { gap:0; border-bottom:1px solid #d9dfe6; }

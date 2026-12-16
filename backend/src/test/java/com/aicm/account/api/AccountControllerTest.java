@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.aicm.account.application.AccountService;
 import com.aicm.account.application.AuthRateLimiter;
 import com.aicm.account.application.RegistrationResult;
+import com.aicm.account.application.RegistrationService;
+import com.aicm.account.application.EmailRecoveryService;
 import com.aicm.account.domain.Account;
 import com.aicm.account.domain.AccountStatus;
 import com.aicm.governance.AdminInvitationService;
@@ -18,6 +20,7 @@ import com.aicm.shared.config.ApiAuthenticationEntryPoint;
 import com.aicm.shared.config.CsrfController;
 import com.aicm.shared.config.SecurityConfig;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,11 +31,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-@WebMvcTest(value = {AccountController.class, CsrfController.class}, excludeAutoConfiguration = UserDetailsServiceAutoConfiguration.class)
-@Import({SecurityConfig.class, ApiAuthenticationEntryPoint.class, CredentialVersionFilter.class})
+@WebMvcTest(value = {AccountController.class, EmailRecoveryController.class, CsrfController.class}, excludeAutoConfiguration = UserDetailsServiceAutoConfiguration.class)
+@Import({SecurityConfig.class, ApiAuthenticationEntryPoint.class, CredentialVersionFilter.class, RegistrationService.class})
 class AccountControllerTest {
     @Autowired MockMvc mockMvc;
     @MockitoBean AccountService accountService;
+    @MockitoBean EmailRecoveryService mail;
     @MockitoBean com.aicm.audit.AuditLog auditLog;
     @MockitoBean AdminInvitationService invitations;
     @MockitoBean com.aicm.governance.GovernanceService governance;
@@ -43,6 +47,37 @@ class AccountControllerTest {
     void setUp() {
         account = new Account("5a7847e6-a0db-44ef-b509-68e9f76ee5b8", "akihi06", "$hash", "$recovery",
                 0, AccountStatus.ACTIVE, Instant.parse("2026-11-28T00:00:00Z"));
+    }
+
+    @Test
+    void registrationCodeRequiresCsrfAndValidEmailButNoLogin() throws Exception {
+        var url = "/api/v1/accounts/registration/codes";
+        String body = """
+                {"username":"Student","email":"student@aicm.test"}
+                """;
+        mockMvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(url).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace("student@aicm.test", "invalid")))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(mail);
+        mockMvc.perform(post(url).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.sent").value(true));
+        org.mockito.Mockito.verify(mail).sendRegistration("Student", "student@aicm.test", "127.0.0.1");
+    }
+
+    @Test
+    void registrationCannotSilentlyIgnorePartialEmailOrInvalidCode() throws Exception {
+        String body = """
+                {"username":"Student","password":"example123","passwordConfirmation":"example123",
+                "email":"student@aicm.test","emailCode":"012345"}
+                """;
+        for (String invalid : List.of(body.replace(",\"emailCode\":\"012345\"", ""),
+                body.replace("\"email\":\"student@aicm.test\",", ""), body.replace("012345", "abc"))) {
+            mockMvc.perform(post("/api/v1/accounts").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                    .content(invalid)).andExpect(status().is4xxClientError());
+        }
+        org.mockito.Mockito.verifyNoInteractions(accountService, invitations, mail);
     }
 
     @Test
