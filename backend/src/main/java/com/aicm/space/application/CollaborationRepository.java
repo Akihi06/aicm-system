@@ -2,6 +2,7 @@ package com.aicm.space.application;
 
 import com.aicm.notification.domain.Notification;
 import com.aicm.space.domain.Space;
+import com.aicm.space.domain.SpaceRole;
 import com.aicm.space.domain.SpaceInvitation;
 import com.aicm.space.domain.SpaceMember;
 import com.aicm.space.domain.SpaceChangeRecord;
@@ -59,7 +60,12 @@ public interface CollaborationRepository {
     Optional<TaskExecutor> findExecutor(String taskId, String userId);
     void archiveAndDeleteExecutor(String taskId, String userId, String archivedBy, Instant archivedAt);
     boolean updateExecutorStatus(String taskId, String userId, long expectedVersion,
-                                 ExecutionStatus status, Instant startedAt, Instant completedAt);
+                                 ExecutionStatus status, Instant startedAt, Instant completedAt, Integer progress, Integer resume);
+    boolean setTransfer(String spaceId,long version,String target);
+    boolean setArchive(String spaceId,long version,Instant archivedAt);
+    boolean changeRole(String spaceId,String userId,SpaceRole expected,SpaceRole next);
+    record Impact(String name, int memberCount, int taskCount, int unfinishedCount) {}
+    Impact impact(String spaceId);
 
     void insertComment(TaskComment comment);
     List<TaskComment> findComments(String taskId);

@@ -3,7 +3,7 @@ import { ref, onMounted, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { confirmAction } from './confirmAction'
 import {
-  listInvitations,
+  listInvitations, listSpaces, type Space,
   type Invitation,
   markAllRead,
   listNotifications,
@@ -12,6 +12,7 @@ import {
   type Notification,
 } from '../api/collaboration'
 import { listMyTasks, type MyTask } from '../api/privateTasks'
+import { useAccountStore } from '../stores/account'
 import { useCollaborationStore } from '../stores/collaboration'
 const collaboration = useCollaborationStore()
 const busy = ref(false)
@@ -48,6 +49,8 @@ const categories = [
   ['PLATFORM', '审核结果'],
 ]
 const invitations = ref<Invitation[]>([])
+const account = useAccountStore()
+const handovers = ref<Space[]>([])
 const outstanding = ref<MyTask[]>([])
 function choose(value: string) {
   type.value = value
@@ -56,6 +59,12 @@ function choose(value: string) {
 const error = ref('')
 const labels: Record<string, string> = {
   MEMBER_LEFT: '成员退出了空间，请检查分工',
+  TRANSFER_REQUESTED: '发起了管理权转让',
+  TRANSFER_REJECTED: '拒绝了管理权转让',
+  TRANSFER_CANCELLED: '撤回了管理权转让',
+  ADMIN_TRANSFERRED: '空间管理员已变更',
+  SPACE_ARCHIVED: '空间已归档',
+  SPACE_RESTORED: '空间已恢复',
   SPACE_UPDATED: '空间信息有更新',
   SPACE_INVITATION: '收到空间邀请',
   TASK_ASSIGNED: '收到新分工',
@@ -83,8 +92,9 @@ async function load(next = page.value, quiet = false) {
   try {
     error.value = ''
     if (type.value === 'PENDING') {
-      const [received, mine] = await Promise.all([listInvitations(quiet), listMyTasks({}, quiet)])
+      const [received, mine, spaces] = await Promise.all([listInvitations(quiet), listMyTasks({}, quiet), listSpaces(quiet)])
       if (current !== revision) return
+      handovers.value = spaces.filter(s => s.transferTarget && s.transferTarget === account.account?.id)
       invitations.value = received.filter((i) => i.status === 'PENDING')
       outstanding.value = mine.filter((t) => t.status !== 'COMPLETED')
       return
@@ -178,6 +188,13 @@ onUnmounted(() => {
     <p v-else-if="busy" role="status">正在加载…</p>
     <template v-if="type === 'PENDING'">
       <div v-if="!error && !busy">
+        <template v-if="handovers.length">
+          <h2>待确认的管理权转让 · {{ handovers.length }}</h2>
+          <RouterLink class="inbox-row" v-for="s in handovers" :key="s.id"
+            :to="{ path: '/collaboration', query: { space: s.id } }">
+            <strong>{{ s.name }}</strong><small>查看并回应转让</small>
+          </RouterLink>
+        </template>
         <h2>空间邀请 · {{ invitations.length }}</h2>
         <p v-if="!invitations.length">没有需要回应的邀请。</p>
         <RouterLink

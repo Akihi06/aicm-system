@@ -55,16 +55,18 @@ export const usePrivateTasksStore = defineStore('privateTasks', {
         await this.refreshAfterSave()
       })
     },
-    async progress(task: MyTask, value: number) {
+    async progress(task: MyTask, value: number | 'RESTORE') {
       await this.run(async () => {
         await api.updatePrivateProgress(task, value)
         await this.refreshAfterSave()
       })
     },
-    async sharedProgress(task: MyTask, status: ExecutionStatus, userId: string) {
+    async sharedProgress(task: MyTask, status: ExecutionStatus | number | 'RESTORE', userId: string) {
       await this.run(async () => {
         const current = await getTask(task.id)
-        if (current.executors.find((e) => e.userId === userId)?.status !== task.status)
+        const mine = current.executors.find((e) => e.userId === userId)
+        if (!mine || mine.status !== task.status || mine.progressPercent != task.progressPercent ||
+            (task.version != null && current.task.version !== task.version))
           throw new Error('分工或进度已变化，请重新加载后再操作。')
         await updateOwnStatus(current.task, status)
         await this.refreshAfterSave()

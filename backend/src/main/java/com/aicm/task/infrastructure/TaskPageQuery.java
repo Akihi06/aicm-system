@@ -21,9 +21,10 @@ public class TaskPageQuery {
             FROM private_tasks WHERE owner_id=:user
           UNION ALL
           SELECT t.task_id,'SHARED',t.title,t.requirement_text,t.due_at,e.execution_status,
-                 NULL,t.space_id,s.name,NULL,t.created_at
+                 CASE e.execution_status WHEN 'NOT_STARTED' THEN 0 WHEN 'COMPLETED' THEN 100 ELSE e.progress_percent END,
+                 t.space_id,s.name,t.version,t.created_at
             FROM task_executors e JOIN shared_tasks t ON t.task_id=e.task_id
-            JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE'
+            JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE' AND s.archived_at IS NULL
             JOIN space_members m ON m.space_id=t.space_id AND m.user_id=e.user_id AND m.ended_at IS NULL
             WHERE e.user_id=:user AND t.moderation_status='VISIBLE'
         ) mine

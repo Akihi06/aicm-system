@@ -79,13 +79,19 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
                 """, title, requirement, timestamp(dueAt), timestamp(updatedAt), taskId, ownerId, expectedVersion) == 1;
     }
 
+    @Override public int resumePercent(String taskId,String ownerId) {
+        return jdbc.queryForObject("SELECT resume_percent FROM private_tasks WHERE task_id=? AND owner_id=?",
+                Integer.class,taskId,ownerId);
+    }
+
     @Override
     public boolean updateProgress(String taskId, String ownerId, long expectedVersion, int progressPercent,
                                   ExecutionStatus status, Instant updatedAt) {
         return jdbc.update("""
-                UPDATE private_tasks SET progress_percent=?, task_status=?, version=version+1, updated_at=?
+                UPDATE private_tasks SET resume_percent=CASE WHEN ?=100 AND progress_percent<100
+                    THEN progress_percent ELSE resume_percent END, progress_percent=?, task_status=?, version=version+1, updated_at=?
                 WHERE task_id=? AND owner_id=? AND version=?
-                """, progressPercent, status.name(), timestamp(updatedAt), taskId, ownerId, expectedVersion) == 1;
+                """, progressPercent, progressPercent, status.name(), timestamp(updatedAt), taskId, ownerId, expectedVersion) == 1;
     }
 
     @Override
@@ -99,10 +105,11 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
                                                Instant dueFrom, Instant dueTo) {
         StringBuilder sql = new StringBuilder("""
                 SELECT t.task_id,t.title,t.requirement_text,t.due_at,te.execution_status,t.space_id,
-                       s.name AS space_name,t.created_at
+                       s.name AS space_name,t.created_at,CASE te.execution_status WHEN 'NOT_STARTED' THEN 0
+                        WHEN 'COMPLETED' THEN 100 ELSE te.progress_percent END AS progress_percent
                 FROM shared_tasks t
                 JOIN task_executors te ON te.task_id=t.task_id AND te.user_id=?
-                JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE'
+                JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE' AND s.archived_at IS NULL
                 JOIN space_members sm ON sm.space_id=t.space_id AND sm.user_id=? AND sm.ended_at IS NULL
                 WHERE t.moderation_status='VISIBLE'
                 """);
@@ -153,7 +160,7 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
         return new MyTaskItem(
                 result.getString("task_id"), "SHARED", result.getString("title"),
                 result.getString("requirement_text"), instant(result, "due_at"),
-                ExecutionStatus.valueOf(result.getString("execution_status")), null,
+                ExecutionStatus.valueOf(result.getString("execution_status")), result.getObject("progress_percent", Integer.class),
                 result.getString("space_id"), result.getString("space_name"), instant(result, "created_at"));
     }
 

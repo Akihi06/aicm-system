@@ -29,9 +29,28 @@ public class SpaceController {
             @RequestHeader("If-Match") long version,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody UpdateSpaceRequest request){
         return ok(service.updateSpace(user.id(),spaceId,version,key,request.name(),request.description(),request.clearDescription()||request.description()!=null));
     }
+    public record TransferRequest(@NotBlank String action, String targetId) {}
+    public record ArchiveRequest(@NotNull Boolean archived) {}
+    @PostMapping("/spaces/{spaceId}/transfer")
+    ApiResponse<?> transfer(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,
+            @RequestHeader("If-Match") long version,@Valid @RequestBody TransferRequest request) {
+        return ok(service.transfer(user.id(),spaceId,version,request.action(),request.targetId()));
+    }
+    @PostMapping("/spaces/{spaceId}/archive")
+    ApiResponse<?> archive(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,
+            @RequestHeader("If-Match") long version,@Valid @RequestBody ArchiveRequest request) {
+        return ok(service.archive(user.id(),spaceId,version,request.archived()));
+    }
+    @GetMapping("/spaces/{spaceId}/impact")
+    ApiResponse<?> impact(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId) {
+        return ok(service.impact(user.id(),spaceId));
+    }
     @DeleteMapping("/spaces/{spaceId}") @ResponseStatus(HttpStatus.NO_CONTENT)
     void dissolve(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,@RequestHeader("If-Match") long version,
-                  @RequestParam(defaultValue="false") boolean confirmed){service.dissolveSpace(user.id(),spaceId,version,confirmed);}
+                  @RequestParam(defaultValue="false") boolean confirmed,
+                  @RequestBody(required=false) com.aicm.space.application.CollaborationRepository.Impact impact){
+        service.dissolveSpace(user.id(),spaceId,version,confirmed,impact);
+    }
 
     @GetMapping("/spaces/{spaceId}/members") ApiResponse<?> members(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId){return ok(service.listMembers(user.id(),spaceId));}
     @GetMapping("/spaces/{spaceId}/changes") ApiResponse<?> changes(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId){return ok(service.listSpaceChanges(user.id(),spaceId));}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSpace, updateOwnStatus } from './collaboration'
+import { createSpace, updateOwnStatus, type SharedTask } from './collaboration'
 
 describe('collaboration API', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -10,6 +10,16 @@ describe('collaboration API', () => {
     vi.stubGlobal('fetch', fetchMock)
     await createSpace({ name: '课程项目' })
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/spaces', expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': '11111111-1111-1111-1111-111111111111' }) }))
+  })
+
+  it('distinguishes numeric progress and cancellation of completion', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 })
+    vi.stubGlobal('fetch', fetchMock)
+    const task = { id: 't', version: 5 } as SharedTask
+    await updateOwnStatus(task, 0)
+    await updateOwnStatus(task, 'RESTORE')
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body)))
+      .toEqual([{ progressPercent: 0 }, { restore: true }])
   })
 
   it('sends the task version when an executor changes status', async () => {

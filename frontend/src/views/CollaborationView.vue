@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, nextTick, onUnmounted, onMounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
 import { useCollaborationStore } from '../stores/collaboration'
@@ -47,6 +48,12 @@ const spaceLabels: Record<string, string> = {
   MEMBER_JOINED: '加入了空间',
   MEMBER_LEFT: '退出了空间',
   MEMBER_REMOVED: '移除了成员',
+  TRANSFER_REQUESTED: '发起了管理权转让',
+  TRANSFER_REJECTED: '拒绝了管理权转让',
+  TRANSFER_CANCELLED: '撤回了管理权转让',
+  ADMIN_TRANSFERRED: '空间管理员已变更',
+  SPACE_ARCHIVED: '空间已归档',
+  SPACE_RESTORED: '空间已恢复',
   SPACE_UPDATED: '修改了空间设置',
   INVITATION_CANCELLED: '撤回了邀请',
 }
@@ -75,11 +82,11 @@ const spaceGroups = computed(() => {
   const filtered = collaboration.spaces.filter((s) =>
     s.name.toLowerCase().includes(spaceSearch.value.trim().toLowerCase()),
   )
-  return [true, false]
-    .map((own) => ({
-      label: own ? '我创建的' : '我加入的',
-      items: filtered.filter((s) => (s.creatorId === account.account?.id) === own),
-    }))
+  return [
+    { label: '我管理的', items: filtered.filter(s => !s.archivedAt && s.adminId === account.account?.id) },
+    { label: '我加入的', items: filtered.filter(s => !s.archivedAt && s.adminId !== account.account?.id) },
+    { label: '已归档', items: filtered.filter(s => s.archivedAt) },
+  ]
     .filter((group) => group.items.length)
 })
 const dueDate = ref('')
@@ -163,7 +170,7 @@ async function leave() {
   if (
     !(await confirmAction(
       '退出「' + collaboration.current?.space.name + '」？',
-      (n ? '你还有 ' + n + ' 项未完成，请先与管理员交接。' : '') +
+      (n ? '你还有 ' + n + ' 项未完成，退出后将保留进度并标为待改派。' : '') +
         '退出后将无法查看空间内容，本空间未发表的评论也会清除。重新加入需要邀请。',
       '退出空间',
     ))
@@ -295,6 +302,8 @@ async function respond(id: string, spaceId: string, accept: boolean) {
   )
 }
 function spaceDialog(edit: boolean) {
+  impact.value = null
+  typedName.value = nominee.value = ''
   editingSpace.value = edit
   collaboration.error = ''
   const current = edit ? collaboration.current?.space : null
@@ -308,7 +317,9 @@ function closeModal() {
   collaboration.error = ''
 }
 
-const isAdmin = computed(() =>
+const archived = computed(() => !!collaboration.current?.space.archivedAt)
+const isAdmin = computed(() => !archived.value && isManager.value)
+const isManager = computed(() =>
   collaboration.current?.members.some(
     (member) => member.userId === account.account?.id && member.role === 'SPACE_ADMIN',
   ),
@@ -448,20 +459,46 @@ async function removeMember(id: string) {
   )
 }
 
+const nominee = ref('')
+const impact = ref<api.Impact | null>(null)
+const typedName = ref('')
+const pending = computed(() => collaboration.current?.space.transferTarget)
+const mine = computed(() => collaboration.selectedTask?.executors.find(e => e.userId === account.account?.id))
+function memberName(id?: string) {
+  return collaboration.current?.members.find(m => m.userId === id)?.username || '已离开成员'
+}
+async function transfer(action: api.TransferAction) {
+  const space = collaboration.current!.space
+  const notes = { REQUEST: '已发出转让邀请，对方接受前你仍是管理员。', ACCEPT: '你已接任空间管理员。',
+    REJECT: '已拒绝转让。', CANCEL: '已撤回转让。' }
+  await perform(async () => {
+    await api.transfer(space, action, action === 'REQUEST' ? nominee.value : undefined)
+    showSpaceForm.value = false
+    await collaboration.refreshAfterSave(() => switchSpace(space.id))
+  }, notes[action])
+}
+async function archiveSpace(archive: boolean) {
+  const space = collaboration.current!.space
+  if (archive && !(await confirmAction('归档「' + space.name + '」？',
+    '所有成员只能查看历史内容，事项将从我的任务移除，待处理的加入邀请会撤回。管理员可以恢复空间。', '确认归档'))) return
+  await perform(async () => {
+    await api.archive(space, archive)
+    showSpaceForm.value = false
+    await collaboration.refreshAfterSave(() => switchSpace(space.id))
+  }, archive ? '空间已归档。' : '空间已恢复，可以继续协作。')
+}
+async function previewDissolution() {
+  await perform(async () => {
+    typedName.value = ''
+    impact.value = await api.getImpact(collaboration.current!.space)
+  })
+}
 async function dissolveSpace() {
-  const space = collaboration.current?.space
-  if (
-    !space ||
-    !(await confirmAction(
-      '解散“' + space.name + '”？',
-      '所有成员都将失去访问权限，普通协作数据将被清除。此操作不可撤销。',
-      '确认解散',
-    ))
-  )
-    return
+  const review = impact.value
+  if (!review || typedName.value !== review.name) return
   await perform(async () => {
     const orphaned = collaboration.tasks.map((t) => t.task.id)
-    await collaboration.dissolve()
+    await collaboration.dissolve({ ...review, name: typedName.value })
     for (const key of orphaned) delete drafts[key]
     collaboration.selectedTask = null
     showSpaceForm.value = false
@@ -482,10 +519,10 @@ async function deleteTask() {
       delete drafts[id]
     }, '已删除共享事项。')
 }
-async function updateStatus(status: ExecutionStatus) {
+async function updateStatus(status: number | 'RESTORE') {
   await perform(async () => {
     await collaboration.updateStatus(status)
-  }, '你的进度已更新为' + statusLabels[status])
+  }, status === 'RESTORE' ? '已恢复完成前的进度。' : '你的进度已更新为 ' + status + '%')
 }
 function changeSnapshot(value?: string) {
   if (!value) return '无'
@@ -500,6 +537,8 @@ function changeSnapshot(value?: string) {
       executors: '执行人',
       executionMode: '执行方式',
       status: '状态',
+      previousProgress: '原执行人进度',
+      progressPercent: '进度（%）',
       reason: '原因',
     }
     return Object.entries(parsed)
@@ -636,17 +675,33 @@ function changeSnapshot(value?: string) {
             <div>
               <div class="space-title-line">
                 <h2>{{ collaboration.current.space.name }}</h2>
-                <span v-if="isAdmin" class="role-badge">空间管理员</span
+                <span v-if="isManager" class="role-badge">空间管理员</span
                 ><span v-else class="role-badge member">成员</span>
               </div>
-              <p>{{ collaboration.current.space.description || '暂无空间说明' }}</p>
+              <p v-if="collaboration.current.space.description">{{ collaboration.current.space.description }}</p>
+              <p>创建者 {{ collaboration.current.space.creatorName }} · 管理员 {{ memberName(collaboration.current.space.adminId) }}</p>
             </div>
             <div v-if="isAdmin" class="space-actions">
               <button class="ghost-button" @click="showInviteForm = true">邀请成员</button
               ><button class="ghost-button" type="button" @click="spaceDialog(true)">空间设置</button>
             </div>
-            <button v-else class="ghost-button" @click="leave">退出空间</button>
+            <button v-else-if="!archived" class="ghost-button" @click="leave">退出空间</button>
           </header>
+          <section v-if="archived" class="space-state">
+            <span>已归档 · 仅可查看历史内容</span>
+            <button v-if="isManager" class="ghost-button" @click="archiveSpace(false)">恢复空间</button>
+          </section>
+          <section v-else-if="pending" class="space-state">
+            <template v-if="pending === account.account?.id">
+              <span>管理员邀请你接任。接受后，你将负责成员、事项和空间管理，原管理员将成为普通成员。</span>
+              <button class="primary-button" @click="transfer('ACCEPT')">接受管理权</button>
+              <button class="ghost-button" @click="transfer('REJECT')">拒绝转让</button>
+            </template>
+            <template v-else>
+              <span>等待 {{ memberName(pending) }} 确认接任管理员。</span>
+              <button v-if="isAdmin" class="ghost-button" @click="transfer('CANCEL')">撤回转让</button>
+            </template>
+          </section>
           <nav class="work-tabs" aria-label="空间内容">
             <button
               v-for="name in ['事项列表', '成员与分工', '协作动态']"
@@ -748,7 +803,10 @@ function changeSnapshot(value?: string) {
                   ><span class="task-status" :class="item.task.overallStatus.toLowerCase()">{{
                     statusLabels[item.task.overallStatus]
                   }}</span
-                  ><small v-if="item.executors.length > 1"
+                  >
+                  <small>{{ item.averageProgress == null ? '进度待填' : '平均 ' + item.averageProgress + '%' }}</small>
+                  <progress v-if="item.averageProgress != null" max="100" :value="item.averageProgress" aria-label="平均进度"></progress>
+                  <small v-if="item.executors.length > 1"
                     >{{ item.executors.filter((e) => e.status === 'COMPLETED').length }} /
                     {{ item.executors.length }} 人完成</small
                   ></span
@@ -854,45 +912,35 @@ function changeSnapshot(value?: string) {
               <p class="task-requirement">
                 {{ collaboration.selectedTask.task.requirement || '暂无要求' }}
               </p>
+              <div class="progress-summary">
+                <strong>平均进度 {{ collaboration.selectedTask.averageProgress == null ? '待填' : collaboration.selectedTask.averageProgress + '%' }}</strong>
+                <span>{{ collaboration.selectedTask.executors.filter(e => e.status === 'COMPLETED').length }} / {{ collaboration.selectedTask.executors.length }} 人完成</span>
+                <progress v-if="collaboration.selectedTask.averageProgress != null" max="100"
+                  :value="collaboration.selectedTask.averageProgress" aria-label="分工平均进度"></progress>
+                <small v-else>有执行人尚未填写具体进度，暂不计算平均值。</small>
+              </div>
               <div class="executor-list">
                 <div v-for="executor in collaboration.selectedTask.executors" :key="executor.userId">
                   <span class="member-avatar">{{ executor.username.slice(0, 1).toUpperCase() }}</span
                   ><span
                     ><strong>{{ executor.username }}</strong
                     ><small>{{
-                      executor.status !== 'COMPLETED' &&
                       !collaboration.current.members.some((m) => m.userId === executor.userId)
-                        ? '成员已移除，待管理员调整'
+                        ? (executor.status === 'COMPLETED' ? '已离开 · 已完成' : '已离开 · 待改派')
                         : statusLabels[executor.status]
-                    }}</small></span
+                    }} · {{ executor.progressPercent == null ? '进度待填' : executor.progressPercent + '%' }}</small></span
                   >
                 </div>
               </div>
-              <div
-                v-if="
-                  collaboration.selectedTask.executors.some(
-                    (executor) => executor.userId === account.account?.id,
-                  )
-                "
-                class="status-actions"
-              >
-                <span>更新我的进度</span
-                ><button
-                  v-for="status in ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'] as ExecutionStatus[]"
-                  :key="status"
-                  type="button"
-                  :class="{
-                    active:
-                      collaboration.selectedTask.executors.find(
-                        (executor) => executor.userId === account.account?.id,
-                      )?.status === status,
-                  }"
-                  @click="updateStatus(status)"
-                >
-                  {{ statusLabels[status] }}
+              <p v-if="archived" class="task-meta">空间已归档，仅可查看。</p>
+              <div v-else-if="mine" class="personal-status">
+                <ProgressSlider :value="mine.progressPercent" label="我的进度" :disabled="busy" @save="updateStatus">
+                  我的进度
+                </ProgressSlider>
+                <button class="ghost-button" :disabled="busy" @click="updateStatus(mine.status === 'COMPLETED' ? 'RESTORE' : 100)">
+                  {{ mine.status === 'COMPLETED' ? '恢复原进度' : '标记完成' }}
                 </button>
               </div>
-
               <p v-else class="task-meta">你未被分配此事项，可以在下方发表评论。</p>
               <form
                 v-if="isAdmin && showTaskEditor"
@@ -938,7 +986,7 @@ function changeSnapshot(value?: string) {
 
               <section class="comments-section">
                 <h4>评论与进度说明</h4>
-                <form @submit.prevent="perform(addComment, '评论已发表')">
+                <form v-if="!archived" @submit.prevent="perform(addComment, '评论已发表')">
                   <input
                     v-model="comment"
                     required
@@ -993,7 +1041,7 @@ function changeSnapshot(value?: string) {
           <button class="icon-button" aria-label="关闭" type="button" @click="closeModal">×</button>
         </header>
         <p v-if="collaboration.error" role="alert" class="workspace-alert">{{ collaboration.error }}</p>
-        <form
+        <form v-if="!impact"
           @submit.prevent="
             perform(createSpace, editingSpace ? '已保存空间设置' : '已创建空间，可邀请成员加入。')
           "
@@ -1018,12 +1066,38 @@ function changeSnapshot(value?: string) {
             </button>
           </footer>
         </form>
-        <div class="danger-zone" v-if="editingSpace">
-          <span>解散后所有成员都会失去访问权限</span
-          ><button class="danger-text" :disabled="busy" type="button" @click="dissolveSpace">
-            解散空间
-          </button>
-        </div>
+        <template v-if="editingSpace && collaboration.current">
+          <p v-if="pending">请先处理进行中的管理权转让。</p>
+          <template v-else-if="!impact">
+            <section class="handover">
+              <h3>转让管理权</h3>
+              <p>接任人确认后，你将成为普通成员，届时可以退出。创建者记录保留。</p>
+              <div v-if="collaboration.current.members.length > 1" class="space-actions">
+                <select v-model="nominee" aria-label="选择接任人">
+                  <option value="">选择接任人</option>
+                  <option v-for="m in collaboration.current.members.filter(m => m.role === 'MEMBER')"
+                    :value="m.userId" :key="m.userId">{{ m.username }}</option>
+                </select>
+                <button class="ghost-button" :disabled="busy || !nominee" @click="transfer('REQUEST')">发起转让</button>
+              </div>
+              <p v-else>当前只有你一人，请先邀请其他成员。</p>
+            </section>
+            <div class="danger-zone">
+              <button class="ghost-button" :disabled="busy" @click="archiveSpace(true)">归档空间</button>
+              <button class="danger-text" :disabled="busy" @click="previewDissolution">解散空间</button>
+            </div>
+          </template>
+          <form v-else class="handover" @submit.prevent="dissolveSpace">
+            <h3>解散「{{ impact.name }}」</h3>
+            <p>{{ impact.memberCount }} 名成员将失去访问权限。共 {{ impact.taskCount }} 项事项，其中 {{ impact.unfinishedCount }} 项未完成。</p>
+            <p class="error">普通协作数据将被清除，解散后无法恢复。</p>
+            <label>输入完整空间名称确认<input v-model="typedName" autocomplete="off" required /></label>
+            <div class="space-actions">
+              <button type="button" class="ghost-button" @click="impact = null">取消解散</button>
+              <button type="submit" class="danger-text" :disabled="busy || typedName !== impact.name">确认解散</button>
+            </div>
+          </form>
+        </template>
       </section>
     </div>
 
@@ -1137,4 +1211,12 @@ function changeSnapshot(value?: string) {
 .space-welcome strong,.space-welcome a {color:var(--accent)}
 .space-welcome strong {user-select:all}
 @media(max-width:820px) { .space-welcome {margin:0} }
+.space-state,.progress-summary,.personal-status {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-block:16px;padding:14px;background:var(--wash);border-radius:8px;font-size:14px}
+.space-state span,.personal-status .private-progress {flex:1 1 180px;min-width:0}
+.handover {border-top:1px solid var(--line);margin-top:20px;padding-top:16px;font-size:14px;line-height:1.6}
+.handover h3 {margin:0}
+.handover select {flex:1;min-width:0;max-width:100%}
+.progress-summary {justify-content:space-between}
+progress {display:block;width:100%;height:8px;accent-color:var(--accent);margin-top:4px}
+.work-row progress {max-width:100px}
 </style>

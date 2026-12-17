@@ -21,6 +21,7 @@ class OpenApiContractTest {
             Map<String,Object> paths=(Map<String,Object>)document.get("paths");
             assertThat(paths).containsKeys(
                     "/my-tasks/page", "/notifications/unread-count", "/governance/admin/audit", "/ai/requests/{id}",
+                    "/spaces/{spaceId}/impact", "/spaces/{spaceId}/transfer", "/spaces/{spaceId}/archive",
                     "/spaces", "/tasks", "/notifications", "/spaces/{spaceId}/changes",
                     "/private-tasks", "/my-tasks", "/ai/extract/text", "/ai/extract/image",
                     "/ai/suggestions/image", "/governance/reports", "/governance/appeals",

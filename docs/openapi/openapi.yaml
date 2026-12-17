@@ -259,7 +259,47 @@ paths:
       summary: 经确认后解散空间并清理普通协作数据
       tags: [Collaboration]
       parameters: [ { $ref: "#/components/parameters/IfMatch" }, { name: confirmed, in: query, required: true, schema: { type: boolean, const: true } } ]
-      responses: { "204": { description: 已解散 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpaceImpact" }
+      responses: { "204": { description: 已解散 }, "409": { description: 空间或影响范围已变化，请重新确认 } }
+  /spaces/{spaceId}/impact:
+    get:
+      operationId: getSpaceImpact
+      summary: 管理员解散前核对空间名、人数、全部及未完成事项数量
+      parameters: [ { $ref: "#/components/parameters/SpaceId" } ]
+      responses:
+        "200":
+          description: data 为 SpaceImpact，提交解散时必须填写完整名称并回传计数
+  /spaces/{spaceId}/transfer:
+    post:
+      operationId: transferSpace
+      summary: 当前管理员发起或撤回转让，指定成员接受或拒绝，创建者信息保留
+      parameters: [ { $ref: "#/components/parameters/SpaceId" }, { $ref: "#/components/parameters/IfMatch" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [REQUEST, CANCEL, ACCEPT, REJECT] }
+                targetId: { type: string, format: uuid, description: 发起转让时必填 }
+      responses: { "200": { description: 返回更新后的空间，adminId 为当前管理员，transferTarget 为待确认成员 } }
+  /spaces/{spaceId}/archive:
+    post:
+      operationId: archiveSpace
+      summary: 管理员归档或恢复空间，归档后仅可读取并撤回待处理的邀请
+      parameters: [ { $ref: "#/components/parameters/SpaceId" }, { $ref: "#/components/parameters/IfMatch" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [archived], properties: { archived: { type: boolean } } }
+      responses: { "200": { description: 返回更新后的空间，archivedAt 非空代表已归档 } }
   /spaces/{spaceId}/members:
     get:
       operationId: listSpaceMembers
@@ -355,7 +395,15 @@ paths:
   /tasks/{taskId}/execution-status:
     patch:
       operationId: updateOwnExecutionStatus
-      summary: 执行人更新自己的执行状态
+      summary: 执行人更新个人进度或恢复完成前的值，返回平均进度 averageProgress，进度缺失时为空
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { $ref: "#/components/schemas/Progress" }
+                - { type: object, required: [status], properties: { status: { type: string, enum: [NOT_STARTED, IN_PROGRESS, COMPLETED] } } }
       tags: [SharedTask]
       parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ]
       responses: { "200": { description: 更新成功 } }
@@ -380,7 +428,7 @@ paths:
     patch: { operationId: updatePrivateTask, summary: 修改私人事项, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 修改成功 } } }
     delete: { operationId: deletePrivateTask, summary: 经确认后删除私人事项, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "204": { description: 删除成功 } } }
   /private-tasks/{taskId}/progress:
-    patch: { operationId: updatePrivateTaskProgress, summary: 更新私人事项进度与状态, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 更新成功 } } }
+    patch: { operationId: updatePrivateTaskProgress, summary: 更新私人进度或恢复完成前的值, requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Progress" } } } }, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 更新成功 } } }
   /my-tasks/page:
     post:
       operationId: pageMyTasks
@@ -508,6 +556,18 @@ components:
     ReportId: { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
     AppealId: { name: appealId, in: path, required: true, schema: { type: string, format: uuid } }
   schemas:
+    SpaceImpact:
+      type: object
+      required: [name, memberCount, taskCount, unfinishedCount]
+      properties:
+        name: { type: string }
+        memberCount: { type: integer }
+        taskCount: { type: integer }
+        unfinishedCount: { type: integer }
+    Progress:
+      oneOf:
+        - { type: object, required: [progressPercent], properties: { progressPercent: { type: integer, minimum: 0, maximum: 100 } } }
+        - { type: object, required: [restore], properties: { restore: { type: boolean, const: true } } }
     RegisterAccountRequest:
       type: object
       required: [username, password, passwordConfirmation]

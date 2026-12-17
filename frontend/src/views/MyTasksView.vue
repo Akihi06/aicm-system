@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, watch, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
 import { usePrivateTasksStore } from '../stores/privateTasks'
@@ -47,10 +48,7 @@ function dismissMenu(event: KeyboardEvent) {
 function toggleDone(task: MyTask, input: HTMLInputElement) {
   const done = task.status === 'COMPLETED'
   input.checked = done
-  if (done && undo.value?.id === task.id) return restore()
-  return setProgress(task, task.source === 'PRIVATE'
-    ? (done ? 0 : 100)
-    : (done ? 'NOT_STARTED' : 'COMPLETED'))
+  return setProgress(task, done ? 'RESTORE' : 100)
 }
 const stars = ref<string[]>([])
 const starKey = () => 'aicm-important-' + account.account?.id
@@ -101,22 +99,17 @@ function dueSoon() {
   reset()
   showSoon.value = true
 }
-function changeShared(task: MyTask, input: HTMLSelectElement) {
-  const next = input.value as MyTask['status']
-  input.value = task.status
-  void setProgress(task, next)
-}
-async function setProgress(task: MyTask, value: number | MyTask['status']) {
+async function setProgress(task: MyTask, value: number | 'RESTORE') {
   if (tasks.loading) return
   await perform(
     async () => {
-      if (typeof value === 'number') await tasks.progress(task, value)
+      if (task.source === 'PRIVATE') await tasks.progress(task, value)
       else await tasks.sharedProgress(task, value, account.account!.id)
-      if (!tasks.error && (value === 100 || value === 'COMPLETED')) undo.value = task
+      if (!tasks.error && value === 100) undo.value = task
     },
     task.title +
       ' · ' +
-      (typeof value === 'number' ? '进度已更新至 ' + value + '%' : statusLabels[value]),
+      (typeof value === 'number' ? '进度已更新至 ' + value + '%' : '已恢复完成前的进度'),
   )
 }
 function dismissUndo() {
@@ -126,9 +119,9 @@ function dismissUndo() {
 async function restore() {
   const old = undo.value
   if (!old) return
-  const current: MyTask = { ...old, status: 'COMPLETED',
+  const current: MyTask = { ...old, status: 'COMPLETED', progressPercent: 100,
     version: old.version == null ? undefined : old.version + 1 }
-  await setProgress(current, old.source === 'PRIVATE' ? old.progressPercent || 0 : old.status)
+  await setProgress(current, 'RESTORE')
 }
 const visible = computed(() => tasks.items)
 const groups = computed(() =>
@@ -223,11 +216,7 @@ async function perform(action: () => Promise<void>, success: string) {
     /* The store exposes the error in the active form or list. */
   }
 }
-function progress(task: MyTask, input: HTMLInputElement) {
-  const value = Number(input.value)
-  input.value = String(task.progressPercent)
-  if (value !== task.progressPercent) void setProgress(task, value)
-}
+
 function resetForm() {
   form.title = ''
   form.requirement = ''
@@ -417,9 +406,9 @@ function dateLabel(value?: string) {
               {{ group.label }}<small>{{ pages > 1 ? '本页 ' : '' }}{{ group.rows.length }} 项</small>
             </h2>
             <article v-for="task in group.rows" :key="`${task.source}-${task.id}`" class="my-task-row">
-              <label class="done-check" :title="task.status === 'COMPLETED' ? (undo?.id === task.id ? '恢复原进度' : '重置为未开始') : '标记完成'">
+              <label class="done-check" :title="task.status === 'COMPLETED' ? '恢复原进度' : '标记完成'">
                 <input type="checkbox" :checked="task.status === 'COMPLETED'" :disabled="tasks.loading"
-                  :aria-label="(task.status === 'COMPLETED' ? (undo?.id === task.id ? '恢复原进度 ' : '重置为未开始 ') : '完成 ') + task.title"
+                  :aria-label="(task.status === 'COMPLETED' ? '恢复原进度 ' : '完成 ') + task.title"
                   @change="toggleDone(task, $event.target as HTMLInputElement)" />
               </label>
               <div class="my-task-copy">
@@ -443,35 +432,10 @@ function dateLabel(value?: string) {
                   <span v-else-if="task.deadlineState === 'DUE_SOON'" class="near-due">24 小时内截止</span>
                 </footer>
               </div>
-              <div v-if="task.source === 'PRIVATE'" class="private-progress">
-                <div>
-                  <span>{{ statusLabels[task.status] }}</span
-                  ><strong>{{ task.progressPercent }}%</strong>
-                </div>
-                <input
-                  :value="task.progressPercent"
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="10"
-                  :aria-label="`${task.title}进度`"
-                  :disabled="tasks.loading"
-                  @change="progress(task, $event.target as HTMLInputElement)"
-                />
-              </div>
-              <div v-else class="shared-task-action">
-                <select
-                  class="compact-select"
-                  :aria-label="task.title + ' · 我的进度'"
-                  :value="task.status"
-                  :disabled="tasks.loading"
-                  @change="changeShared(task, $event.target as HTMLSelectElement)"
-                >
-                  <option v-for="(label, key) in statusLabels" :value="key" :key="key">
-                    {{ label }}
-                  </option>
-                </select>
-              </div>
+              <ProgressSlider :value="task.progressPercent" :label="task.title + '进度'"
+                :disabled="tasks.loading" @save="setProgress(task, $event)">
+                {{ task.source === 'SHARED' ? '我的进度' : statusLabels[task.status] }}
+              </ProgressSlider>
               <div v-if="task.source === 'PRIVATE'" class="task-options" @keydown.esc="dismissMenu">
                 <button class="more-toggle" :aria-label="'更多操作 ' + task.title" :aria-expanded="menu === task.id"
                   title="更多操作" @click="menu = menu === task.id ? '' : task.id">•••</button>

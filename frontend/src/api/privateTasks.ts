@@ -26,7 +26,7 @@ export interface MyTask {
   requirement?: string
   dueAt?: string
   status: ExecutionStatus
-  progressPercent?: number
+  progressPercent?: number | null
   spaceId?: string
   spaceName?: string
   version?: number
@@ -86,5 +86,5 @@ export const privateDetail = (id: string) =>
   request<PrivateTask>('/api/v1/private-tasks/' + encodeURIComponent(id))
 export const createPrivateTask = (input: { title: string; requirement?: string; dueAt?: string }) => request<PrivateTask>('/api/v1/private-tasks', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(input) })
 export const updatePrivateTask = (task: MyTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(input) })
-export const updatePrivateProgress = (task: MyTask, progressPercent: number) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ progressPercent }) })
+export const updatePrivateProgress = (task: MyTask, progressPercent: number | 'RESTORE') => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(progressPercent === 'RESTORE' ? { restore: true } : { progressPercent }) })
 export const deletePrivateTask = (task: MyTask) => request<void>(`/api/v1/private-tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })

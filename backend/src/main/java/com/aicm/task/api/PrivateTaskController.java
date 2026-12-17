@@ -79,7 +79,10 @@ public class PrivateTaskController {
     ApiResponse<?> progress(@AuthenticationPrincipal AccountPrincipal user, @PathVariable String taskId,
                             @RequestHeader("If-Match") long version,
                             @Valid @RequestBody UpdateProgressRequest request) {
-        return ok(service.updateProgress(user.id(), taskId, version, request.progressPercent()));
+        if (request.restore() == (request.progressPercent()!=null))
+            throw new com.aicm.task.application.TaskException("TASK-PROGRESS-INVALID",HttpStatus.BAD_REQUEST,"请选择设置进度或恢复进度");
+        return ok(request.restore() ? service.restoreProgress(user.id(),taskId,version)
+                : service.updateProgress(user.id(), taskId, version, request.progressPercent()));
     }
 
     @DeleteMapping("/private-tasks/{taskId}")
@@ -133,5 +136,5 @@ public class PrivateTaskController {
     public record UpdatePrivateTaskRequest(@Size(max = 100) String title,
                                            @Size(max = 2000) String requirement,
                                            boolean clearRequirement, String dueAt, boolean clearDueAt) { }
-    public record UpdateProgressRequest(@Min(0) @Max(100) int progressPercent) { }
+    public record UpdateProgressRequest(@Min(0) @Max(100) Integer progressPercent, boolean restore) { }
 }

@@ -6,13 +6,16 @@ export type SpaceRole = 'SPACE_ADMIN' | 'MEMBER'
 export type ExecutionMode = 'SINGLE' | 'MULTI'
 export type ExecutionStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED'
 
-export interface Space { id: string; creatorId: string; name: string; description?: string; status: SpaceStatus; version: number; createdAt: string; updatedAt: string }
+export interface Impact { name: string; memberCount: number; taskCount: number; unfinishedCount: number }
+export type TransferAction = 'REQUEST' | 'ACCEPT' | 'REJECT' | 'CANCEL'
+export type Progress = ExecutionStatus | number | 'RESTORE'
+export interface Space { adminId: string; creatorName?: string; archivedAt?: string; transferTarget?: string; id: string; creatorId: string; name: string; description?: string; status: SpaceStatus; version: number; createdAt: string; updatedAt: string }
 export interface SpaceMember { id: string; spaceId: string; userId: string; username: string; role: SpaceRole; joinedAt: string }
 export interface SpaceDetails { space: Space; members: SpaceMember[] }
 export interface Invitation { id: string; spaceId: string; spaceName: string; inviteeId:string; inviteeUsername: string; message?: string; status: string; createdAt: string }
 export interface SharedTask { id: string; creatorId: string; spaceId: string; title: string; requirement?: string; dueAt?: string; executionMode: ExecutionMode; overallStatus: ExecutionStatus; version: number; createdAt: string; updatedAt: string }
-export interface TaskExecutor { taskId: string; userId: string; username: string; status: ExecutionStatus; version: number }
-export interface TaskDetails { task: SharedTask; executors: TaskExecutor[]; deadlineDisplayState: 'NONE' | 'OVERDUE' | 'DUE_SOON' | 'NORMAL' }
+export interface TaskExecutor { progressPercent: number | null; taskId: string; userId: string; username: string; status: ExecutionStatus; version: number }
+export interface TaskDetails { averageProgress: number | null; task: SharedTask; executors: TaskExecutor[]; deadlineDisplayState: 'NONE' | 'OVERDUE' | 'DUE_SOON' | 'NORMAL' }
 export interface TaskComment { id: string; authorId: string; authorUsername: string; content: string; createdAt: string }
 export interface TaskChange { id: string; operatorUsername: string; changeType: string; beforeJson?: string; afterJson?: string; createdAt: string }
 export interface Notification { id: string; state: string; targetType: string; targetId: string; payloadJson: string; createdAt: string }
@@ -29,11 +32,16 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 const key = () => crypto.randomUUID()
 
-export const listSpaces = () => request<Space[]>('/api/v1/spaces')
+export const listSpaces = (poll = false) => request<Space[]>('/api/v1/spaces', poll ? { headers: { 'X-AICM-Poll': '1' } } : undefined)
 export const getSpace = (id: string) => request<SpaceDetails>(`/api/v1/spaces/${id}`)
 export const createSpace = (input: { name: string; description?: string }) => request<Space>('/api/v1/spaces', { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const updateSpace = (space: Space, input: { name?: string; description?: string; clearDescription?: boolean }) => request<Space>(`/api/v1/spaces/${space.id}`, { method: 'PATCH', headers: { 'If-Match': String(space.version), 'Idempotency-Key': key() }, body: JSON.stringify(input) })
-export const dissolveSpace = (space: Space) => request<void>(`/api/v1/spaces/${space.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(space.version) } })
+export const getImpact = (space: Space) => request<Impact>('/api/v1/spaces/' + space.id + '/impact')
+export const transfer = (space: Space, action: TransferAction, targetId?: string) =>
+  request<Space>('/api/v1/spaces/' + space.id + '/transfer', { method: 'POST', headers: { 'If-Match': String(space.version) }, body: JSON.stringify({ action, targetId }) })
+export const archive = (space: Space, archived: boolean) =>
+  request<Space>('/api/v1/spaces/' + space.id + '/archive', { method: 'POST', headers: { 'If-Match': String(space.version) }, body: JSON.stringify({ archived }) })
+export const dissolveSpace = (space: Space, impact: Impact) => request<void>(`/api/v1/spaces/${space.id}?confirmed=true`, { method: 'DELETE', body: JSON.stringify(impact), headers: { 'If-Match': String(space.version) } })
 export const inviteMember = (spaceId: string, input: { inviteeAccount: string; message?: string }) => request<Invitation>(`/api/v1/spaces/${spaceId}/invitations`, { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const removeMember = (spaceId: string, memberId: string) => request<void>(`/api/v1/spaces/${spaceId}/members/${memberId}?confirmed=true`, { method: 'DELETE' })
 export const listInvitations = (poll = false) => request<Invitation[]>('/api/v1/invitations', poll ? {headers:{'X-AICM-Poll':'1'}} : undefined)
@@ -45,7 +53,7 @@ export const createTask = (input: { spaceId: string; title: string; requirement?
 export const updateTask = (task: SharedTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<TaskDetails>(`/api/v1/tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version), 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const deleteTask = (task: SharedTask) => request<void>(`/api/v1/tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })
 export const replaceExecutors = (task: SharedTask, executorIds: string[], reason: string,executionMode?:ExecutionMode) => request<TaskDetails>(`/api/v1/tasks/${task.id}/executors`, { method: 'PUT', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ executorIds, reason,executionMode }) })
-export const updateOwnStatus = (task: SharedTask, status: ExecutionStatus) => request<TaskDetails>(`/api/v1/tasks/${task.id}/execution-status`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ status }) })
+export const updateOwnStatus = (task: SharedTask, status: Progress) => request<TaskDetails>(`/api/v1/tasks/${task.id}/execution-status`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(typeof status === 'number' ? { progressPercent: status } : status === 'RESTORE' ? { restore: true } : { status }) })
 export const listComments = (taskId: string) => request<TaskComment[]>(`/api/v1/tasks/${taskId}/comments`)
 export const addComment = (taskId: string, content: string) => request<TaskComment>(`/api/v1/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ content }) })
 export const listChanges = (taskId: string) => request<TaskChange[]>(`/api/v1/tasks/${taskId}/changes`)

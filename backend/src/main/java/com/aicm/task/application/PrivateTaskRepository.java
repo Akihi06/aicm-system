@@ -13,6 +13,7 @@ public interface PrivateTaskRepository {
     Optional<PrivateTask> findOwned(String taskId, String ownerId);
     List<PrivateTask> findOwned(String ownerId, String keyword, ExecutionStatus status, Instant dueFrom, Instant dueTo);
     boolean updateContent(String taskId, String ownerId, long expectedVersion, String title, String requirement, Instant dueAt, Instant updatedAt);
+    int resumePercent(String taskId,String ownerId);
     boolean updateProgress(String taskId, String ownerId, long expectedVersion, int progressPercent, ExecutionStatus status, Instant updatedAt);
     boolean delete(String taskId, String ownerId, long expectedVersion);
     List<MyTaskItem> findAssignedShared(String userId, String keyword, ExecutionStatus status, Instant dueFrom, Instant dueTo);

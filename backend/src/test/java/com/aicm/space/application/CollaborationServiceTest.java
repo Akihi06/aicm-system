@@ -104,7 +104,48 @@ class CollaborationServiceTest {
         verify(repository,never()).respondInvitation(any(),any(),any(),any());
     }
 
-    @Test void creatorCannotLeaveAndMembersMustConfirm(){
+    @Test void averageDoesNotRoundIncompleteTasksUpOrInventLegacyProgress() {
+        var done = new TaskExecutor("t","u1","one",ExecutionStatus.COMPLETED,now,now,1);
+        var nearly = new TaskExecutor("t","u2","two",ExecutionStatus.IN_PROGRESS,now,null,2,99,0);
+        var legacy = new TaskExecutor("t","u3","three",ExecutionStatus.IN_PROGRESS,now,null,1);
+        assertThat(new CollaborationService.TaskDetails(null,List.of(done,nearly),"NONE").averageProgress())
+                .isEqualByComparingTo("99.5");
+        assertThat(new CollaborationService.TaskDetails(null,List.of(done,legacy),"NONE").averageProgress()).isNull();
+    }
+
+    @Test void onlyNomineeCanTakeOverAndStaleRequestsCannotChangeRoles() {
+        when(repository.findSpace("s1")).thenReturn(Optional.of(
+                new Space("s1","u1","空间",null,SpaceStatus.ACTIVE,1,now,now,"u1","one",null,"u2")));
+        when(repository.findActiveMember("s1","u3")).thenReturn(Optional.of(member("u3",SpaceRole.MEMBER)));
+        when(repository.findActiveMember("s1","u2")).thenReturn(Optional.of(member("u2",SpaceRole.MEMBER)));
+        assertThatThrownBy(()->service.transfer("u3","s1",1,"ACCEPT",null)).isInstanceOf(CollaborationException.class);
+        assertThatThrownBy(()->service.transfer("u2","s1",0,"ACCEPT",null)).isInstanceOf(CollaborationException.class);
+        verify(repository,never()).changeRole(any(),any(),any(),any());
+    }
+
+    @Test void archivedSpacePreservesHistoryAndRejectsNewWork() {
+        when(repository.findSpace("s1")).thenReturn(Optional.of(
+                new Space("s1","u1","空间",null,SpaceStatus.ACTIVE,1,now,now,"u1","one",now,null)));
+        when(repository.findActiveMember("s1","u1")).thenReturn(Optional.of(member("u1",SpaceRole.SPACE_ADMIN)));
+        assertThat(service.getSpace("u1","s1").space().archivedAt()).isEqualTo(now);
+        assertThatThrownBy(()->service.createSharedTask("u1","11111111-1111-1111-1111-111111111111",
+                "s1","任务",null,null,ExecutionMode.SINGLE,List.of("u1")))
+                .isInstanceOf(CollaborationException.class).hasMessageContaining("归档");
+        verify(repository,never()).insertTask(any());
+    }
+
+    @Test void staleImpactAndWrongNameCannotDissolveSpace() {
+        stubAdmin();
+        when(repository.impact("s1")).thenReturn(new CollaborationRepository.Impact("空间",2,5,2));
+        for (var impact:List.of(new CollaborationRepository.Impact("空间",2,5,3),
+                new CollaborationRepository.Impact("其他",2,5,2))) {
+            assertThatThrownBy(()->service.dissolveSpace("u1","s1",0,true,impact))
+                    .isInstanceOf(CollaborationException.class);
+        }
+        verify(repository,never()).dissolveSpace(any(),anyLong(),any());
+    }
+
+    @Test void currentAdminCannotLeaveAndMembersMustConfirm(){
         stubAdmin();
         assertThatThrownBy(()->service.leaveSpace("u1","s1",true)).isInstanceOf(CollaborationException.class);
         assertThatThrownBy(()->service.leaveSpace("u2","s1",false)).isInstanceOf(CollaborationException.class);

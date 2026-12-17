@@ -76,10 +76,10 @@ export const useCollaborationStore = defineStore('collaboration', {
         this.spaces = this.spaces.map((s) => (s.id === saved.id ? saved : s))
       })
     },
-    async dissolve() {
+    async dissolve(impact: api.Impact) {
       if (!this.current) return
       await this.run(async () => {
-        await api.dissolveSpace(this.current!.space)
+        await api.dissolveSpace(this.current!.space, impact)
         this.spaces = this.spaces.filter((s) => s.id !== this.current!.space.id)
         this.current = null
         this.tasks = []
@@ -95,7 +95,7 @@ export const useCollaborationStore = defineStore('collaboration', {
       if (!this.current) return
       await this.run(async () => {
         await api.removeMember(this.current!.space.id, userId)
-        this.current!.members = this.current!.members.filter((m) => m.userId !== userId)
+        await this.refreshAfterSave(() => this.openSpace(this.current!.space.id))
       })
     },
     async respond(id: string, accept: boolean) {
@@ -148,7 +148,7 @@ export const useCollaborationStore = defineStore('collaboration', {
         await this.reflectTask(await api.replaceExecutors(this.selectedTask!.task, ids, reason, mode))
       })
     },
-    async updateStatus(status: api.ExecutionStatus) {
+    async updateStatus(status: api.Progress) {
       if (!this.selectedTask) return
       await this.run(async () => {
         await this.reflectTask(await api.updateOwnStatus(this.selectedTask!.task, status))

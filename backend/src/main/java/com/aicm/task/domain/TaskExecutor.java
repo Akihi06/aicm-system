@@ -3,4 +3,14 @@ package com.aicm.task.domain;
 import java.time.Instant;
 
 public record TaskExecutor(String taskId, String userId, String username, ExecutionStatus status,
-                           Instant startedAt, Instant completedAt, long version) { }
+                           Instant startedAt, Instant completedAt, long version,
+                           Integer progressPercent, @com.fasterxml.jackson.annotation.JsonIgnore Integer resumePercent) {
+    public TaskExecutor(String taskId, String userId, String username, ExecutionStatus status,
+                        Instant startedAt, Instant completedAt, long version) {
+        this(taskId,userId,username,status,startedAt,completedAt,version,null,0);
+    }
+    public TaskExecutor {
+        if (status == ExecutionStatus.COMPLETED) progressPercent = 100;
+        if (status == ExecutionStatus.NOT_STARTED) progressPercent = 0;
+    }
+}

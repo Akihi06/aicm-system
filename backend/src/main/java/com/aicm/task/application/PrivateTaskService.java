@@ -92,6 +92,12 @@ public class PrivateTaskService {
     }
 
     @Transactional
+    public PrivateTask restoreProgress(String ownerId,String taskId,long expectedVersion) {
+        if (get(ownerId,taskId).status()!=ExecutionStatus.COMPLETED) throw conflict();
+        return updateProgress(ownerId,taskId,expectedVersion,repository.resumePercent(taskId,ownerId));
+    }
+
+    @Transactional
     public PrivateTask updateProgress(String ownerId, String taskId, long expectedVersion, int progressPercent) {
         if (progressPercent < 0 || progressPercent > 100) {
             throw new TaskException("TASK-PROGRESS-INVALID", HttpStatus.BAD_REQUEST, "进度必须在 0 到 100 之间");

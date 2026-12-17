@@ -92,7 +92,7 @@ const visibleChanges = computed(() =>
 )
 async function loadTargets() {
   const [mine, all] = await Promise.all([listMyTasks(), listSpaces()])
-  spaces.value = all.filter((s) => s.creatorId === account.account?.id)
+  spaces.value = all.filter((s) => !s.archivedAt && s.adminId === account.account?.id)
   const shared = await Promise.all(
     spaces.value.map(async (space) =>
       (await listTasks(space.id)).map(({ task }) => ({

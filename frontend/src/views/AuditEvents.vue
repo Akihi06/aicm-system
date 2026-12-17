@@ -13,6 +13,8 @@ const labels: Record<string, string> = {
   ADMIN_DISABLED: '禁用管理员', ADMIN_DELETED: '删除管理员',
   ADMIN_INVITE_ISSUED: '生成管理员邀请', ADMIN_INVITE_REVOKED: '撤销管理员邀请',
   ADMIN_INVITE_ACCEPTED: '注册管理员', MEMBER_LEFT: '退出空间', MEMBER_JOINED: '加入空间',
+  TRANSFER_REQUESTED: '发起管理权转让', TRANSFER_REJECTED: '拒绝转让', TRANSFER_CANCELLED: '撤回转让',
+  ADMIN_TRANSFERRED: '移交管理权', SPACE_ARCHIVED: '归档空间', SPACE_RESTORED: '恢复空间',
   MEMBER_REMOVED: '移除成员', DISSOLVED: '解散空间', SPACE_UPDATED: '修改空间',
   REPORT_SUBMITTED: '提交举报', REPORT_REVIEWED: '审核举报', REPORT_PRIORITY_CHANGED: '调整优先级',
   APPEAL_SUBMITTED: '提交申诉', APPEAL_REVIEWED: '复核申诉',
