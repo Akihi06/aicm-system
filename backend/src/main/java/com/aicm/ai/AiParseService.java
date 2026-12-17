@@ -193,7 +193,8 @@ public class AiParseService {
                 如果原文没有可执行事项，drafts 返回空数组。每条只输出 title、dueAt、requirement、personHints、uncertainFields、evidence。
                 标题最多100字，要求最多2000字。dueAt 使用带时区 ISO-8601；若只明确日期，使用当天23:59:59+08:00；不明确则 null。
                 requirement 记录标题之外的交付条件、负责人说明等；没有额外要求时返回空字符串。
-                personHints 必须记录原文出现的姓名或角色，但不自行对应系统成员。
+                personHints 只记录本条事项明确要求执行的人名或角色，保留原文称谓。排除仅发通知、落款、收件或被抄送的人。没有明确执行人则返回空数组，不自行对应系统成员。
+                evidence.title 必须摘录包含动作和对象的原文。evidence.personHints 摘录明确分工的原句，不要只抄发信人。多条事项分别核对执行人和时间。
                 缺失、模糊、歧义字段必须写入 uncertainFields。evidence 的键使用对应字段名，值必须逐字截取通知原文中的最短依据，绝不能填写归一化后的日期或自行改写。严禁编造。
                 明确写出几点时按该时刻整点计算，不得推迟到这一小时的末尾。相对日期按原消息日期、北京时间换算。
                 原消息日期：%s

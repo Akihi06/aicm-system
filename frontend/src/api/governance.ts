@@ -1,3 +1,4 @@
+import { sessionFetch } from './session'
 import { csrfHeaders } from './csrf'
 
 interface Envelope<T> {
@@ -5,7 +6,7 @@ interface Envelope<T> {
   traceId: string
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, {
+  const r = await sessionFetch(url, {
     ...init,
     credentials: 'include',
     headers: {

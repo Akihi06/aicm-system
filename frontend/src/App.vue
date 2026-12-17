@@ -90,12 +90,25 @@ watch(
   { immediate: true },
 )
 let timer: number
+function sessionEnded() {
+  if (!auth.account || auth.loading) return
+  auth.setSession(null)
+  auth.recovery = null
+  auth.error = '登录已失效，请重新登录。'
+  if (route.path === '/account') {
+    window.location.reload()
+    return
+  }
+  void router.replace('/account')
+}
 onMounted(() => {
+  window.addEventListener('aicm-session-ended', sessionEnded)
   window.addEventListener('focus', refreshBadge)
   document.addEventListener('visibilitychange', refreshBadge)
   timer = window.setInterval(refreshBadge, 1500)
 })
 onUnmounted(() => {
+  window.removeEventListener('aicm-session-ended', sessionEnded)
   window.removeEventListener('focus', refreshBadge)
   clearInterval(timer)
 })

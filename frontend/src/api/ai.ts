@@ -1,3 +1,4 @@
+import { sessionFetch } from './session'
 import type { ExecutionMode } from './collaboration'
 import { csrfHeaders } from './csrf'
 export interface AiDraft { id:string;inputId:string;inputType:'TEXT'|'IMAGE';originalText?:string;imageMediaType?:string;title?:string;requirement?:string;dueAt?:string;personHints:string[];uncertainFields:string[];evidence:Record<string,string>;status:'PENDING'|'CREATED';formalTaskId?:string;formalTaskType?:string;version:number;createdAt:string;updatedAt:string }
@@ -10,7 +11,7 @@ export class AiSessionExpired extends Error {
   }
 }
 interface Envelope<T>{data:T;traceId:string}
-async function request<T>(url:string,init?:RequestInit):Promise<T>{const response=await fetch(url,{...init,credentials:'include',headers:{Accept:'application/json',...(init?.body&&!(init.body instanceof FormData)?{'Content-Type':'application/json'}:{}),...csrfHeaders(init?.method),...init?.headers}});if(response.status===401)throw new AiSessionExpired();if(!response.ok){const error=await response.json().catch(()=>({})) as {message?:string};throw new Error(error.message||`请求失败：${response.status}`)}return((await response.json())as Envelope<T>).data}
+async function request<T>(url:string,init?:RequestInit):Promise<T>{const response=await sessionFetch(url,{...init,credentials:'include',headers:{Accept:'application/json',...(init?.body&&!(init.body instanceof FormData)?{'Content-Type':'application/json'}:{}),...csrfHeaders(init?.method),...init?.headers}});if(response.status===401)throw new AiSessionExpired();if(!response.ok){const error=await response.json().catch(()=>({})) as {message?:string};throw new Error(error.message||`请求失败：${response.status}`)}return((await response.json())as Envelope<T>).data}
 export const extractText=(rawContent:string,sourceMessageDate?:string,job?:string)=>request<ExtractionResult>('/api/v1/ai/extract/text',{method:'POST',headers:job?{'X-AI-Request':job}:{},body:JSON.stringify({rawContent,sourceMessageDate:sourceMessageDate||null})})
 export const extractImage=(image:File,sourceMessageDate?:string,job?:string)=>{const form=new FormData();form.append('image',image);if(sourceMessageDate)form.append('sourceMessageDate',sourceMessageDate);return request<ExtractionResult>('/api/v1/ai/extract/image',{method:'POST',headers:job?{'X-AI-Request':job}:{},body:form})}
 export const listDrafts=()=>request<AiDraft[]>('/api/v1/ai/drafts')

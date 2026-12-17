@@ -29,7 +29,9 @@ public class CredentialVersionFilter extends OncePerRequestFilter {
         long now = System.currentTimeMillis();
         Object activity = session == null ? null : session.getAttribute("LAST_USER_REQUEST");
         if (activity == null) activity = established;
-        boolean idle = activity instanceof Long last && now - last >= 30L*60*1000;
+        int seconds = session == null ? 0 : session.getMaxInactiveInterval();
+        long idleLimit = seconds > 0 ? Math.min(seconds, 1800) * 1000L : 1800000L;
+        boolean idle = activity instanceof Long last && now - last >= idleLimit;
         if (session != null && established != null && !idle && !isPolling(request)) {
             session.setAttribute("LAST_USER_REQUEST", now);
         }

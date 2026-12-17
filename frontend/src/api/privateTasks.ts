@@ -1,3 +1,4 @@
+import { sessionFetch } from './session'
 import type { ExecutionStatus } from './collaboration'
 import { csrfHeaders } from './csrf'
 
@@ -36,7 +37,7 @@ export interface MyTask {
 interface Envelope<T> { data: T; traceId: string }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     ...init,
     credentials: 'include',
     headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init?.method), ...init?.headers },

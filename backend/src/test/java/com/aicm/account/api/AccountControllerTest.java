@@ -115,6 +115,26 @@ class AccountControllerTest {
     }
 
     @Test
+    void pollingDoesNotExtendShorterConfiguredSession() throws Exception {
+        given(accountService.authenticate("akihi06", "correct horse battery staple")).willReturn(account);
+        var session = new org.springframework.mock.web.MockHttpSession();
+        session.setMaxInactiveInterval(120);
+        mockMvc.perform(post("/api/v1/sessions").session(session).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"akihi06\",\"password\":\"correct horse battery staple\"}"))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(session.getMaxInactiveInterval()).isEqualTo(120);
+        given(accountService.isCredentialVersionCurrent(account.id(),account.credentialVersion())).willReturn(true);
+        long last = System.currentTimeMillis() - 60000L;
+        session.setAttribute("LAST_USER_REQUEST",last);
+        mockMvc.perform(get("/api/v1/sessions/current").session(session).header("X-AICM-Poll","1"))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(session.getAttribute("LAST_USER_REQUEST")).isEqualTo(last);
+        session.setAttribute("LAST_USER_REQUEST",System.currentTimeMillis() - 121000L);
+        mockMvc.perform(get("/api/v1/sessions/current").session(session))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void anonymousCurrentSessionIsRejected() throws Exception {
         mockMvc.perform(get("/api/v1/sessions/current"))
                 .andExpect(status().isUnauthorized())

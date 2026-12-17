@@ -84,7 +84,9 @@ public class AccountController {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, httpRequest, httpResponse);
-        httpRequest.getSession().setMaxInactiveInterval(30*60);
+        // Respect a stricter container timeout, while retaining the 30-minute ceiling.
+        int timeout = httpRequest.getSession().getMaxInactiveInterval();
+        if (timeout <= 0 || timeout > 1800) httpRequest.getSession().setMaxInactiveInterval(1800);
         httpRequest.getSession().setAttribute("AUTH_ESTABLISHED_AT",System.currentTimeMillis());
         httpRequest.getSession().removeAttribute("LAST_USER_REQUEST");
         return ApiResponse.success(AccountView.from(account), TraceContext.current());

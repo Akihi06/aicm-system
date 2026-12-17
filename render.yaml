@@ -17,4 +17,6 @@ services:
       - key: TIDB_PASSWORD
         sync: false
       - key: AICM_AI_DAILY_LIMIT
-        value: "0"
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false

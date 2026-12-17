@@ -1,3 +1,4 @@
+import { sessionFetch } from './session'
 import { csrfHeaders } from './csrf'
 
 export type SpaceStatus = 'ACTIVE' | 'DISSOLVED' | 'CLOSED'
@@ -18,7 +19,7 @@ export interface Notification { id: string; state: string; targetType: string; t
 interface Envelope<T> { data: T; traceId: string }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, credentials: 'include', headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init?.method), ...init?.headers } })
+  const response = await sessionFetch(url, { ...init, credentials: 'include', headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init?.method), ...init?.headers } })
   if (!response.ok) {
     const error = await response.json().catch(() => ({})) as { message?: string }
     throw new Error(error.message || `请求失败：${response.status}`)

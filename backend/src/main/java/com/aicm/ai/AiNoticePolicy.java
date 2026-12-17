@@ -19,8 +19,11 @@ final class AiNoticePolicy {
 
     private static final ZoneOffset LOCAL = ZoneOffset.ofHours(8);
     private static final String NUMBER = "(?:\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})";
+    private static final Pattern WEEKDAY = Pattern.compile(
+            "(?<![上下每])([本这下上]?)(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])(?:的)?\\s*$");
     private static final Pattern CLOCK = Pattern.compile(
-            "(?<![\\d:：])(?:(?:(\\d{4})[年/-])?(\\d{1,2})[月/-](\\d{1,2})[日号]?|([今明后]天))?"
+            "(?:(?<![\\d:：])|(?<=(?:周|星期|礼拜)[1-7])(?=[上中下早晚凌傍]))"
+            + "(?:(?:(\\d{4})[年/-])?(\\d{1,2})[月/-](\\d{1,2})[日号]?|([今明后]天))?"
             + "\\s*(凌晨|早上|上午|中午|下午|傍晚|晚上)?\\s*(" + NUMBER + ")"
             + "(?:[:：](\\d{2})(?:[:：](\\d{2}))?|[点时](?:钟|(半)|(" + NUMBER + ")分?)?)"
             + "(?![\\d:：]|间|候|长|区|段|差|左右|多|刻)");
@@ -71,6 +74,7 @@ final class AiNoticePolicy {
                 if (parsed % 12 != hour % 12) return null;
                 hour = parsed;
             }
+            String prefix = "";
             LocalDate day;
             if (match.group(4) != null && sourceDate != null) {
                 day = sourceDate.plusDays("今明后".indexOf(match.group(4).charAt(0)));
@@ -79,11 +83,27 @@ final class AiNoticePolicy {
             } else {
                 if (proposed == null) return null;
                 day = OffsetDateTime.parse(proposed).withOffsetSameInstant(LOCAL).toLocalDate();
-                if (match.group(2) != null) day = LocalDate.of(day.getYear(), number(match.group(2)), number(match.group(3)));
+                if (match.group(2) != null) {
+                    day = LocalDate.of(day.getYear(), number(match.group(2)), number(match.group(3)));
+                } else if (sourceDate != null) {
+                    var weekday = WEEKDAY.matcher(text.substring(0, match.start()));
+                    if (weekday.find()) {
+                        prefix = weekday.group();
+                        int target = "一二三四五六日天".indexOf(weekday.group(2)) + 1;
+                        target = target == 0 ? number(weekday.group(2)) : Math.min(target, 7);
+                        int shift = target - sourceDate.getDayOfWeek().getValue();
+                        day = sourceDate.plusDays(switch (weekday.group(1)) {
+                            case "下" -> shift + 7;
+                            case "上" -> shift - 7;
+                            case "本", "这" -> shift;
+                            default -> Math.floorMod(shift, 7);
+                        });
+                    }
+                }
             }
             int minute = match.group(9) != null ? 30 : number(match.group(7)) + number(match.group(10));
             var at = day.atTime(hour, minute, number(match.group(8))).atOffset(LOCAL);
-            return new Deadline(at.toString(), match.group().strip());
+            return new Deadline(at.toString(), (prefix + match.group()).strip());
         } catch (DateTimeException invalid) {
             return null;
         }
@@ -97,17 +117,47 @@ final class AiNoticePolicy {
         return result;
     }
 
+    private static final Pattern GROUP_SUBJECT = Pattern.compile(
+            "(?:^|[，。！：\\s]|请)((?:各(?:小)?组|每(?:个)?(?:小)?组)(?:组长|负责人|代表))(?=在|于|须|需|务必|负责|提交|完成|上交|上传|[，：\\s]|$)");
+
     static DraftCandidate draft(DraftCandidate d, String raw, LocalDate date, boolean single) {
         var proof = quotes(d.evidence(),raw);
-        var hints = d.personHints() == null ? List.<String>of() : d.personHints();
+        var hints = d.personHints() == null ? List.<String>of() : d.personHints().stream()
+                .filter(h -> h != null && !h.isBlank() && (raw == null || raw.contains(h)))
+                .distinct().toList();
         if (raw != null) {
             if (d.title() != null && raw.contains(d.title())) proof.putIfAbsent("title",d.title());
+            // A paraphrased title can still be checked against a short, single-task notice.
+            if (single && !raw.isBlank() && raw.length() <= 200)
+                proof.putIfAbsent("title",raw.strip());
             if (d.requirement() != null && !d.requirement().isBlank() && raw.contains(d.requirement()))
                 proof.putIfAbsent("requirement",d.requirement());
             hints.stream().filter(h -> h != null && !h.isBlank() && raw.contains(h)).findFirst()
                     .ifPresent(h -> proof.putIfAbsent("personHints",h));
         }
-        String scope = single && raw != null ? raw : proof.get("dueAt");
+        // A sender's display name alone is not evidence of an assignment.
+        String attribution = proof.getOrDefault("personHints","");
+        String action = proof.getOrDefault("title","");
+        String context = single && raw != null ? raw : action + "\n" + attribution;
+        var subject = GROUP_SUBJECT.matcher(context);
+        if (subject.find()) {
+            String role = subject.group(1);
+            boolean conflictingRole = false;
+            while (subject.find()) if (!role.equals(subject.group(1))) conflictingRole = true;
+            if (!conflictingRole) {
+                var supported = new java.util.LinkedHashSet<String>();
+                supported.add(role);
+                for (String hint : hints) {
+                    if (!role.contains(hint) && (action.contains(hint) ||
+                            (attribution.contains(role) && attribution.contains(hint)) ||
+                            (raw != null && raw.contains(hint) && !raw.matches("(?s).*" +
+                                Pattern.quote(hint) + "\\s*$")))) supported.add(hint);
+                }
+                hints = List.copyOf(supported);
+                if (!attribution.contains(role)) proof.put("personHints",role);
+            }
+        }
+        String scope = single && raw != null ? raw : proof.getOrDefault("dueAt",action);
         Deadline time = deadline(scope, d.dueAt(), date);
         if (time != null) proof.put("dueAt",time.quote());
         return new DraftCandidate(d.title(), time == null ? d.dueAt() : time.iso(), d.requirement(),

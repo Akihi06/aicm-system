@@ -1,3 +1,4 @@
+import { sessionFetch } from './session'
 export type HealthState = 'UP' | 'DOWN'
 
 export interface DependencyStatus {
@@ -17,7 +18,7 @@ interface ApiResponse<T> {
 }
 
 export async function getSystemStatus(): Promise<ApiResponse<SystemStatus>> {
-  const response = await fetch('/api/v1/system/status', {
+  const response = await sessionFetch('/api/v1/system/status', {
     credentials: 'include',
     headers: { Accept: 'application/json' },
   })

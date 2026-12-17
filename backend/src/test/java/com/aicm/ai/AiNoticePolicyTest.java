@@ -15,6 +15,34 @@ class AiNoticePolicyTest {
     private final DraftCandidate draft = new DraftCandidate("写报告","2026-12-20T12:59:59Z","提交 PDF",
             List.of("林夏"), List.of(), Map.of("dueAt","2026-12-20T20:59:59+08:00"));
 
+    @Test void senderIsNotAnExecutorWhenTheNoticeAssignsGroupLeaders() {
+        for (var proof : List.of(Map.of("title","请各组组长在周五前提交报告","personHints","陈老师"),
+                                Map.of("title","提交报告","personHints","请各组组长"))) {
+            var image = new DraftCandidate("提交报告", null, "", List.of("各组组长","陈老师"),List.of(),proof);
+            var checked = AiNoticePolicy.draft(image,null,date,true);
+            assertThat(checked.personHints()).containsExactly("各组组长");
+            assertThat(checked.evidence().get("personHints")).contains("各组组长");
+        }
+    }
+    @Test void preserveCoAssigneesAndUseOnlySourceTextAsEvidence() {
+        String raw = "请林夏和陈老师在周五交报告。";
+        var d = new DraftCandidate("提交报告", null, "",List.of("林夏","陈老师","不存在"),List.of(),Map.of("title","编造"));
+        assertThat(AiNoticePolicy.draft(d,raw,date,true).personHints()).containsExactly("林夏","陈老师");
+        assertThat(AiNoticePolicy.draft(d,raw,date,true).evidence()).containsEntry("title",raw);
+        assertThat(AiNoticePolicy.draft(d,raw,date,false).evidence()).doesNotContainKey("title");
+    }
+    @Test void weekdayUsesMessageDateAndKeepsWeekQualifier() {
+        var thursday = LocalDate.of(2026,12,17);
+        for (var example : Map.of("周五",18,"下周五",25,"这个星期天",20,"本周一",14,"周一",21,"礼拜5",18).entrySet()) {
+            String when = example.getKey() + "晚上八点";
+            var proposed = new UpdateCandidate(List.of("dueAt"),null,"2026-12-24T12:00:00Z",null,Map.of(),true,null);
+            var result = AiNoticePolicy.update(proposed,task,"延期到" + when + "。",thursday);
+            assertThat(result.dueAt()).as(when).isEqualTo("2026-12-" + example.getValue() + "T20:00+08:00");
+            assertThat(result.evidence()).containsEntry("dueAt",when);
+        }
+        var next = AiNoticePolicy.draft(draft,"周五晚上八点交稿",LocalDate.of(2026,12,31),true);
+        assertThat(next.dueAt()).isEqualTo("2027-01-01T20:00+08:00");
+    }
     @Test void exactClockAndEvidence() {
         var result = AiNoticePolicy.draft(draft,"林夏请于2026年12月20日晚上八点前写报告，提交 PDF",date,true);
         assertThat(result.dueAt()).isEqualTo("2026-12-20T20:00+08:00");

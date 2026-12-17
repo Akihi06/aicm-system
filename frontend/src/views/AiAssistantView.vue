@@ -395,6 +395,14 @@ async function confirmSelected() {
     if (unresolved.length) throw new Error('请先补充或确认所选草稿中的不确定信息')
     if (assignmentHint.value) throw new Error(assignmentHint.value)
     const duplicates = duplicateTitles()
+    if (selected.value.length > 1 && !duplicates.length) {
+      const target = destination.value === 'PRIVATE' ? '私人事项' : '共享空间「' + chosenSpace.value?.space.name + '」'
+      if (!(await confirmAction(
+        '批量创建 ' + selected.value.length + ' 条事项？',
+        '将保存到' + target + '。取消后保留草稿，不创建事项。',
+        '确认创建',
+      ))) return
+    }
     if (
       duplicates.length &&
       !(await confirmAction(
@@ -734,6 +742,7 @@ async function discard() {
               </div>
               <details :open="fresh.includes(d.id) && !!d.uncertainFields.length">
                 <summary>查看原文依据</summary>
+                <p v-if="!d.evidence?.title">缺少标题对应的原文，请对照通知核对。</p>
                 <p>{{ d.originalText || (d.imageMediaType ? '来自截图，请对照识别依据核对。' : '原始材料已过保存期，请核对草稿内容。') }}</p>
                 <ul>
                   <li v-for="(v, k) in d.evidence" :key="k">
