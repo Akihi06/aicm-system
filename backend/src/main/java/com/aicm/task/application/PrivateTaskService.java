@@ -175,5 +175,11 @@ public class PrivateTaskService {
 
     public record MyTaskView(String id, String source, String title, String requirement, Instant dueAt,
                              ExecutionStatus status, Integer progressPercent, String spaceId, String spaceName,
-                             Long version, Instant createdAt, String deadlineState) { }
+                             Long version, Instant createdAt, String deadlineState,
+                             Long personalVersion,Integer teamSize,Integer teamDone) {
+        public MyTaskView(String id,String source,String title,String requirement,Instant dueAt,ExecutionStatus status,
+                          Integer progress,String space,String name,Long version,Instant created,String deadline) {
+            this(id,source,title,requirement,dueAt,status,progress,space,name,version,created,deadline,null,null,null);
+        }
+    }
 }

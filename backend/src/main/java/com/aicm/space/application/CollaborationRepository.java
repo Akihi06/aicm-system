@@ -61,12 +61,17 @@ public interface CollaborationRepository {
     void archiveAndDeleteExecutor(String taskId, String userId, String archivedBy, Instant archivedAt);
     boolean updateExecutorStatus(String taskId, String userId, long expectedVersion,
                                  ExecutionStatus status, Instant startedAt, Instant completedAt, Integer progress, Integer resume);
+    void cancelPendingTakeover(String spaceId);
     boolean setTransfer(String spaceId,long version,String target);
     boolean setArchive(String spaceId,long version,Instant archivedAt);
     boolean changeRole(String spaceId,String userId,SpaceRole expected,SpaceRole next);
     record Impact(String name, int memberCount, int taskCount, int unfinishedCount) {}
     Impact impact(String spaceId);
 
+    boolean setDeputy(String space,String member,boolean deputy);
+    List<TaskExecutor> spaceExecutors(String spaceId);
+    void resumeExecutor(String taskId, String userId);
+    boolean unchangedContent(String taskId,long expectedVersion);
     void insertComment(TaskComment comment);
     List<TaskComment> findComments(String taskId);
     void insertChange(TaskChangeRecord change);

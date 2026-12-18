@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeRouteLeave } from 'vue-router'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAccountStore } from '../stores/account'
@@ -49,7 +50,7 @@ const comparing = computed(() => mode.value === 'CREATE' &&
 type Target = {
   key: string
   label: string
-  task: { title: string; version?: number; requirement?: string; dueAt?: string; spaceId?: string }
+  task: { title: string; version?: number; lastEditVersion?: number; requirement?: string; dueAt?: string; spaceId?: string }
 }
 const targetOptions = ref<Target[]>([])
 const targetSearch = ref('')
@@ -72,9 +73,13 @@ const remainingChecks = computed(() =>
   chosenDrafts.value.reduce((n, d) => n + d.uncertainFields.length, 0),
 )
 const selectedTarget = computed(() => targetOptions.value.find((t) => t.key === targetKey.value)?.task)
-const stale = computed(
-  () => suggestion.value && suggestion.value.baseVersion !== selectedTarget.value?.version,
-)
+const stale = computed(() => {
+  const current = selectedTarget.value
+  const change = suggestion.value
+  if (!change) return false
+  if (current?.version == null || change.baseVersion > current.version) return true
+  return change.baseVersion < (current.lastEditVersion ?? current.version)
+})
 const pendingChanges = computed(() =>
   suggestions.value.flatMap((change) => {
     const target = targetOptions.value.find(
@@ -92,7 +97,7 @@ const visibleChanges = computed(() =>
 )
 async function loadTargets() {
   const [mine, all] = await Promise.all([listMyTasks(), listSpaces()])
-  spaces.value = all.filter((s) => !s.archivedAt && s.adminId === account.account?.id)
+  spaces.value = all.filter((s) => !s.archivedAt && (s.adminId === account.account?.id || s.deputy))
   const shared = await Promise.all(
     spaces.value.map(async (space) =>
       (await listTasks(space.id)).map(({ task }) => ({
@@ -119,7 +124,42 @@ function resume(change: AiSuggestion) {
   selectedFields.value = [...change.changedFields]
   error.value = message.value = ''
 }
+const noticeKey = 'aicm-notice-' + account.account?.id
+const recovered = ref(false)
+const stored = ref(false)
+function keepText() {
+  try {
+    if (account.account && raw.value.trim()) sessionStorage.setItem(noticeKey,JSON.stringify([raw.value,sourceDate.value]))
+    else sessionStorage.removeItem(noticeKey)
+    stored.value = true
+  } catch { stored.value = false }
+}
+function clearText() {
+  raw.value = ''
+  recovered.value = false
+  keepText()
+}
+watch([raw,sourceDate],keepText,{flush:'sync'})
+function hasUnsaved() {
+  return !!(image.value || (raw.value.trim() && !stored.value) || analyzing.value || drafts.value.some(isEdited))
+}
+function warnUnload(e:BeforeUnloadEvent) {
+  if(hasUnsaved()){e.preventDefault();e.returnValue=''}
+}
+onBeforeRouteLeave(() => !hasUnsaved() || confirmAction('离开智能录入？','未提交的截图、正在识别的请求或未保存的修改将丢失。','离开页面'))
 onMounted(async () => {
+  window.addEventListener('beforeunload',warnUnload)
+  try {
+    const saved = sessionStorage.getItem(noticeKey)
+    if (saved) {
+      const [text,date] = JSON.parse(saved)
+      if (typeof text==='string' && typeof date==='string') {
+        raw.value=text
+        sourceDate.value=date
+        recovered.value=true
+      }
+    }
+  } catch {}
   document.addEventListener('paste', pasteNotice)
   if (account.account)
     await run(async () => {
@@ -461,6 +501,7 @@ function resetSuggestion() {
 }
 watch([targetKey, raw, image, sourceDate, inputMode, mode], resetSuggestion, { flush: 'sync' })
 onUnmounted(() => {
+  window.removeEventListener('beforeunload',warnUnload)
   document.removeEventListener('paste', pasteNotice)
   if (activeJob.value) void cancelJob()
   clearInterval(interval)
@@ -643,6 +684,9 @@ async function discard() {
               <small v-else>支持 PNG、JPG，最大 5 MB</small>
             </div>
           </template>
+          <small v-if="raw && inputMode === 'TEXT' && stored">{{ recovered ? '已恢复上次输入' : '本标签页已暂存原文' }}，退出账号后清除。
+            <button class="ghost-button" @click="clearText">清空原文</button>
+          </small>
           <p class="paste-tip" v-if="!imagePreview || inputMode === 'TEXT'">可拖入截图或按 <kbd>Ctrl + V</kbd> 粘贴，Mac 使用 <kbd>⌘ + V</kbd>。</p>
           <div class="source-date">
             <label class="ai-field">原消息日期<input v-model="sourceDate" :disabled="loading" type="date" /></label>

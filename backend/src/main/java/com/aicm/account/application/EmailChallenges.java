@@ -10,7 +10,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 // Single application instance. Restarting it cancels all outstanding challenges.
 final class EmailChallenges {
-    enum Purpose { BIND, RESET }
+    enum Purpose { BIND, RESET, REMINDER }
     record Owner(String id, long version, long emailRevision) {}
     private record Key(String id, Purpose purpose) {}
     private record Ticket(Owner owner, String email, String hash, Instant issued, int attempts) {}

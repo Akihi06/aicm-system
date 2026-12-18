@@ -26,6 +26,9 @@ export interface MyTask {
   requirement?: string
   dueAt?: string
   status: ExecutionStatus
+  personalVersion?: number
+  teamSize?: number
+  teamDone?: number
   progressPercent?: number | null
   spaceId?: string
   spaceName?: string

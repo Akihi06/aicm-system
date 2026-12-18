@@ -152,6 +152,32 @@ class CollaborationServiceTest {
         verify(repository,never()).endMember(any(),any(),any());
     }
 
+    @Test void stalePersonalVersionOrNewAssignmentRequiresReload() {
+        stubAdmin();
+        var task = new SharedTask("t","u1","s1","任务",null,null,ExecutionMode.MULTI,
+                ExecutionStatus.IN_PROGRESS,5,now,now,3);
+        var mine = new TaskExecutor("t","u1","u1",ExecutionStatus.IN_PROGRESS,now,null,2,20,0);
+        when(repository.findTask("t")).thenReturn(Optional.of(task));
+        when(repository.findExecutor("t","u1")).thenReturn(Optional.of(mine));
+        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u1","t",4,null,60,false,1L))
+                .isInstanceOf(CollaborationException.class).hasMessageContaining("其他页面更新");
+        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u1","t",2,null,60,false,2L))
+                .isInstanceOf(CollaborationException.class).hasMessageContaining("分工已变化");
+        verify(repository,never()).updateTaskStatus(anyString(),anyLong(),any(),any());
+    }
+
+    @Test void suspendedExecutorCannotReviveOldAssignmentByPostingProgress() {
+        when(repository.findSpace("s1")).thenReturn(Optional.of(space()));
+        when(repository.findActiveMember("s1","u2")).thenReturn(Optional.of(member("u2",SpaceRole.MEMBER)));
+        when(repository.findTask("t")).thenReturn(Optional.of(new SharedTask("t","u1","s1","任务",null,null,
+                ExecutionMode.SINGLE,ExecutionStatus.IN_PROGRESS,2,now,now)));
+        when(repository.findExecutor("t","u2")).thenReturn(Optional.of(new TaskExecutor(
+                "t","u2","u2",ExecutionStatus.IN_PROGRESS,now,null,2,70,0,true)));
+        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u2","t",2,null,90,false,2L))
+                .isInstanceOf(CollaborationException.class).hasMessageContaining("待管理员确认");
+        verify(repository,never()).updateTaskStatus(anyString(),anyLong(),any(),any());
+    }
+
     private void stubAdmin(){when(repository.findSpace("s1")).thenReturn(Optional.of(space()));when(repository.findActiveMember("s1","u1")).thenReturn(Optional.of(member("u1",SpaceRole.SPACE_ADMIN)));}
     private Space space(){return new Space("s1","u1","空间",null,SpaceStatus.ACTIVE,0,now,now);}
     private SpaceMember member(String id,SpaceRole role){return new SpaceMember("m-"+id,"s1",id,id,role,now,null);}

@@ -3,7 +3,7 @@ import { ref, onMounted, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { confirmAction } from './confirmAction'
 import {
-  listInvitations, listSpaces, type Space,
+  listInvitations, listSpaces, type Space, reminderSettings, type Reminders,
   type Invitation,
   markAllRead,
   listNotifications,
@@ -40,10 +40,23 @@ async function clearUnread() {
 const page = ref(1),
   total = ref(0),
   items = ref<Notification[]>([])
+const settings=ref<Reminders>(), saved=ref(''), saving=ref(false)
+async function preferences(save=false){
+  saving.value=true
+  saved.value=''
+  try{
+    if(settings.value?.hours===0) settings.value.email=false
+    settings.value=await reminderSettings(save?settings.value:undefined)
+    if(save){saved.value='提醒设置已保存';await load()}
+  }catch(e){saved.value=(e as Error).message}
+  finally{saving.value=false}
+}
+onMounted(()=>preferences())
 const categories = [
   ['', '全部消息'],
   ['PENDING', '待处理'],
   ['TASK', '事项变动'],
+  ['PRIVATE', '私人提醒'],
   ['SPACE', '空间动态'],
   ['INVITATION', '邀请记录'],
   ['PLATFORM', '审核结果'],
@@ -58,7 +71,14 @@ function choose(value: string) {
 }
 const error = ref('')
 const labels: Record<string, string> = {
+  COMMENT:'任务有新评论', MENTION:'评论中提到了你', REPLY:'回复了你的评论',
+  TEAM_DONE:'团队已全部完成', DEADLINE_CHANGED:'截止时间已调整',
+  OVERDUE:'事项已逾期', DUE_SOON:'事项即将截止',
   MEMBER_LEFT: '成员退出了空间，请检查分工',
+  DEPUTY_GRANTED:'已任命副管理员', DEPUTY_REVOKED:'已取消副管理员',
+  TAKEOVER_REQUESTED:'有人申请接管，请在成员与分工中查看', TAKEOVER_CANCELLED:'接管申请已终止',
+  TAKEOVER_APPROVED:'接管申请已批准', TAKEOVER_REJECTED:'接管申请已驳回',
+  REJOIN_REVIEW:'重新加入的成员有待确认分工',
   TRANSFER_REQUESTED: '发起了管理权转让',
   TRANSFER_REJECTED: '拒绝了管理权转让',
   TRANSFER_CANCELLED: '撤回了管理权转让',
@@ -121,7 +141,8 @@ async function open(item: Notification) {
       await markNotificationRead(item.id)
       collaboration.unreadCount = Math.max(0, collaboration.unreadCount - 1)
     }
-    if (item.targetType === 'PLATFORM')
+    if(item.targetType === 'PRIVATE') await router.push({path:'/tasks',query:{edit:item.targetId}})
+    else if (item.targetType === 'PLATFORM')
       await router.push({
         path: '/governance',
         query: {
@@ -133,11 +154,11 @@ async function open(item: Notification) {
       await router.push({ path: '/collaboration', query: { invitation: item.targetId } })
     else if (item.targetType === 'TASK') {
       const { task } = await getTask(item.targetId)
-      await router.push({ path: '/collaboration', query: { space: task.spaceId, task: task.id } })
+      await router.push({ path: '/collaboration', query: { space: task.spaceId, task: task.id, comment:payload(item).commentId } })
     } else
       await router.push({
         path: '/collaboration',
-        query: item.targetType === 'SPACE' ? { space: item.targetId } : {},
+        query: item.targetType === 'SPACE' ? { space: item.targetId, tab:payload(item).type?.startsWith('TAKEOVER')?'members':undefined } : {},
       })
   } catch {
     await load()
@@ -173,6 +194,25 @@ onUnmounted(() => {
       </h1>
       <button :disabled="busy" class="ghost-button" @click="load(1)">刷新</button>
     </div>
+    <details class="reminder-options">
+      <summary>截止提醒设置</summary>
+      <template v-if="settings">
+        <p>本人未完成的事项会收到站内提醒。逾期时也会通知空间主管理员。归档后暂停提醒。</p>
+        <label>提前时间
+          <select v-model.number="settings.hours">
+            <option :value="0">关闭截止和逾期提醒</option>
+            <option v-for="h in [1,3,6,12,24,48]" :key="h" :value="h">{{ h }} 小时</option>
+          </select>
+        </label>
+        <label v-if="settings.mailAvailable">
+          <input type="checkbox" v-model="settings.email" :disabled="!settings.hours || !settings.verified" /> 同时发送邮件
+          <RouterLink v-if="!settings.verified" to="/account">绑定邮箱</RouterLink>
+        </label>
+        <span v-else>当前提供站内提醒</span>
+        <button class="ghost-button" :disabled="saving" @click="preferences(true)">保存提醒设置</button>
+      </template>
+      <p role="status" v-if="saved">{{ saved }}</p>
+    </details>
     <nav class="task-views" aria-label="消息分类">
       <button
         v-for="[key, label] in categories"
@@ -253,7 +293,7 @@ onUnmounted(() => {
           <small>{{
             n.targetType === 'INVITATION'
               ? '查看邀请'
-              : n.targetType === 'TASK'
+              : n.targetType === 'TASK' || n.targetType === 'PRIVATE'
                 ? '查看事项'
                 : n.targetType === 'PLATFORM'
                   ? '查看结果'
@@ -269,3 +309,10 @@ onUnmounted(() => {
     >
   </main>
 </template>
+
+<style scoped>
+.reminder-options {font-size:14px;margin:12px 0;color:var(--muted)}
+.reminder-options summary {cursor:pointer;color:var(--accent)}
+.reminder-options label,.reminder-options span {display:inline-flex;align-items:center;gap:8px;margin:6px 12px 6px 0}
+.reminder-options input {width:auto}
+</style>

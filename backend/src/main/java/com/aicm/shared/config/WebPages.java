@@ -9,7 +9,7 @@ class WebPages implements WebMvcConfigurer {
     // Never forward unknown API paths to the HTML shell.
     static final String[] ROUTES = {"/", "/account", "/tasks", "/notifications", "/ai",
         "/collaboration", "/governance", "/admin", "/admin/appeals", "/admin/history",
-        "/admin/accounts", "/admin/invitations", "/admin/status"};
+        "/admin/takeovers", "/admin/accounts", "/admin/invitations", "/admin/status"};
 
     @Override
     public void addViewControllers(ViewControllerRegistry registry) {

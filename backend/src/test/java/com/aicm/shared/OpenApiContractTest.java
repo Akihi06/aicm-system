@@ -20,6 +20,12 @@ class OpenApiContractTest {
             @SuppressWarnings("unchecked")
             Map<String,Object> paths=(Map<String,Object>)document.get("paths");
             assertThat(paths).containsKeys(
+                    "/spaces/{spaceId}/sync",
+                    "/spaces/{spaceId}/members/{memberId}/deputy",
+                    "/spaces/{spaceId}/takeover",
+                    "/governance/admin/takeovers",
+                    "/governance/admin/takeovers/{spaceId}/{requestId}",
+                    "/notifications/settings",
                     "/my-tasks/page", "/notifications/unread-count", "/governance/admin/audit", "/ai/requests/{id}",
                     "/spaces/{spaceId}/impact", "/spaces/{spaceId}/transfer", "/spaces/{spaceId}/archive",
                     "/spaces", "/tasks", "/notifications", "/spaces/{spaceId}/changes",

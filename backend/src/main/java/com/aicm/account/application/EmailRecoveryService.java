@@ -50,6 +50,27 @@ public class EmailRecoveryService {
         this.limiter = limiter;
     }
 
+    @Value("${AICM_REMINDER_RELAY:false}")
+    private boolean reminderRelay;
+
+    public boolean canRemind() {
+        return enabled && (demo || !gmail.configured() || reminderRelay);
+    }
+    public void sendReminder(String to) {
+        if(!canRemind() || (demo && !to.endsWith("@aicm.test"))) return;
+        if(!demo && gmail.configured()) {
+            gmail.send(to,Purpose.REMINDER,"000000");
+            return;
+        }
+        SimpleMailMessage mail = new SimpleMailMessage();
+        mail.setFrom(from);
+        mail.setTo(to);
+        mail.setSubject("AICM 事项提醒");
+        mail.setText("有事项即将截止或已逾期，请登录 AICM 消息中心查看。可以在提醒设置中关闭邮件。");
+        if(!demo && brevo.configured()) brevo.send(mail);
+        else sender.send(mail);
+    }
+
     public boolean enabled() { return enabled; }
     public record Status(boolean enabled, boolean demo, String maskedEmail) {}
     private record Address(Owner owner, String email) {}

@@ -36,9 +36,9 @@ public class SharedTaskController {
     @PutMapping("/tasks/{taskId}/executors") ApiResponse<?> replaceExecutors(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
             @RequestHeader("If-Match") long version,@Valid @RequestBody ReplaceExecutorsRequest request){return ok(service.replaceExecutors(user.id(),taskId,version,request.executorIds(),request.reason(),request.executionMode()));}
     @PatchMapping("/tasks/{taskId}/execution-status") ApiResponse<?> updateStatus(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
-            @RequestHeader("If-Match") long version,@RequestBody UpdateExecutionStatusRequest request){return ok(service.updateOwnExecutionStatus(user.id(),taskId,version,request.status(),request.progressPercent(),request.restore()));}
+            @RequestHeader("If-Match") long version,@RequestBody UpdateExecutionStatusRequest request){return ok(service.updateOwnExecutionStatus(user.id(),taskId,version,request.status(),request.progressPercent(),request.restore(),request.personalVersion()));}
     @PostMapping("/tasks/{taskId}/comments") @ResponseStatus(HttpStatus.CREATED)
-    ApiResponse<?> comment(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,@Valid @RequestBody AddCommentRequest request){return ok(service.addComment(user.id(),taskId,request.content()));}
+    ApiResponse<?> comment(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,@Valid @RequestBody AddCommentRequest request){return ok(service.addComment(user.id(),taskId,request.content(),request.replyTo()));}
     @GetMapping("/tasks/{taskId}/comments") ApiResponse<?> comments(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId){return ok(service.listComments(user.id(),taskId));}
     @GetMapping("/tasks/{taskId}/changes") ApiResponse<?> changes(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId){return ok(service.listChanges(user.id(),taskId));}
 
@@ -56,6 +56,6 @@ public class SharedTaskController {
             String dueAt,@NotNull ExecutionMode executionMode,@NotEmpty List<String> executorIds){}
     public record UpdateSharedTaskRequest(@Size(max=100) String title,@Size(max=2000) String requirement,boolean clearRequirement,String dueAt,boolean clearDueAt){}
     public record ReplaceExecutorsRequest(ExecutionMode executionMode,@NotEmpty List<String> executorIds,@NotBlank @Size(max=300) String reason){}
-    public record UpdateExecutionStatusRequest(ExecutionStatus status,Integer progressPercent,boolean restore){}
-    public record AddCommentRequest(@NotBlank @Size(max=2000) String content){}
+    public record UpdateExecutionStatusRequest(ExecutionStatus status,Integer progressPercent,boolean restore, Long personalVersion){}
+    public record AddCommentRequest(@NotBlank @Size(max=2000) String content,String replyTo){}
 }

@@ -52,8 +52,20 @@ public class SpaceController {
         service.dissolveSpace(user.id(),spaceId,version,confirmed,impact);
     }
 
+    @GetMapping("/spaces/{spaceId}/sync")
+    ApiResponse<?> sync(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,
+                        @RequestParam(required=false) String task){
+        return ok(service.sync(user.id(),spaceId,task));
+    }
     @GetMapping("/spaces/{spaceId}/members") ApiResponse<?> members(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId){return ok(service.listMembers(user.id(),spaceId));}
     @GetMapping("/spaces/{spaceId}/changes") ApiResponse<?> changes(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId){return ok(service.listSpaceChanges(user.id(),spaceId));}
+    public record DeputyRequest(@NotNull Boolean enabled) {}
+    @PutMapping("/spaces/{spaceId}/members/{memberId}/deputy")
+    ApiResponse<?> deputy(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,
+                          @PathVariable String memberId,@Valid @RequestBody DeputyRequest body){
+        service.deputy(user.id(),spaceId,memberId,body.enabled());
+        return ok(true);
+    }
     @DeleteMapping("/spaces/{spaceId}/members/{memberId}") @ResponseStatus(HttpStatus.NO_CONTENT)
     void remove(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId,@PathVariable String memberId,
                 @RequestParam(defaultValue="false") boolean confirmed){service.removeMember(user.id(),spaceId,memberId,confirmed);}

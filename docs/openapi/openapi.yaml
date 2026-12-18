@@ -401,6 +401,9 @@ paths:
         content:
           application/json:
             schema:
+              type: object
+              properties:
+                personalVersion: { type: integer, minimum: 0, description: 本人执行记录版本，允许其他成员同时更新各自进度 }
               oneOf:
                 - { $ref: "#/components/schemas/Progress" }
                 - { type: object, required: [status], properties: { status: { type: string, enum: [NOT_STARTED, IN_PROGRESS, COMPLETED] } } }
@@ -409,9 +412,98 @@ paths:
       responses: { "200": { description: 更新成功 } }
   /tasks/{taskId}/comments:
     get: { operationId: listTaskComments, summary: 查询不可编辑的事项评论, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "200": { description: 查询成功 } } }
-    post: { operationId: addTaskComment, summary: 添加事项评论, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "201": { description: 添加成功 } } }
+    post: { operationId: addTaskComment, summary: 添加事项评论，可回复同一事项的评论或提及成员, requestBody: { required: true, content: { application/json: { schema: { type: object, required: [content], properties: { content: { type: string }, replyTo: { type: string, format: uuid } } } } } }, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "201": { description: 添加成功 } } }
   /tasks/{taskId}/changes:
     get: { operationId: listTaskChanges, summary: 查询事项重要变更记录, tags: [SharedTask], parameters: [ { $ref: "#/components/parameters/TaskId" } ], responses: { "200": { description: 查询成功 } } }
+  /spaces/{spaceId}/sync:
+    parameters:
+      - { $ref: "#/components/parameters/SpaceId" }
+    get:
+      operationId: syncSpace
+      summary: 当前成员、事项和选中事项的评论与变更，事项含最近内容或分工版本 lastEditVersion
+      parameters: [ { name: task, in: query, schema: { type: string, format: uuid } } ]
+      responses: { "200": { description: 成功 } }
+  /spaces/{spaceId}/members/{memberId}/deputy:
+    parameters:
+      - { $ref: "#/components/parameters/SpaceId" }
+      - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      operationId: appointDeputy
+      summary: 主管理员任免副管理员
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses: { "200": { description: 成功 } }
+  /spaces/{spaceId}/takeover:
+    parameters:
+      - { $ref: "#/components/parameters/SpaceId" }
+    get:
+      operationId: getTakeover
+      summary: 查看接管资格和公示
+      responses: { "200": { description: 成功 } }
+    post:
+      operationId: actOnTakeover
+      summary: 申请、撤回、终止或发表意见
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [APPLY, CANCEL, SUPPORT, OBJECT] }
+                note: { type: string }
+                requestId: { type: string, format: uuid }
+      responses: { "200": { description: 成功 } }
+  /governance/admin/takeovers:
+    get:
+      operationId: listTakeovers
+      summary: 平台管理员查看待复核申请
+      responses: { "200": { description: 成功 } }
+  /governance/admin/takeovers/{spaceId}/{requestId}:
+    parameters:
+      - { $ref: "#/components/parameters/SpaceId" }
+      - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: reviewTakeover
+      summary: 平台管理员复核，批准需已公示七天
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve, reason]
+              properties:
+                approve: { type: boolean }
+                reason: { type: string, maxLength: 500 }
+      responses: { "200": { description: 成功 } }
+  /notifications/settings:
+    get:
+      operationId: getReminderSettings
+      summary: 查询个人截止提醒设置及邮件可用性
+      responses: { "200": { description: 成功 } }
+    put:
+      operationId: setReminderSettings
+      summary: 保存个人提醒，零小时表示关闭
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hours, email]
+              properties:
+                hours: { type: integer, enum: [0, 1, 3, 6, 12, 24, 48] }
+                email: { type: boolean }
+      responses: { "200": { description: 成功 } }
   /notifications/read-all:
     patch:
       operationId: markAllNotificationsRead

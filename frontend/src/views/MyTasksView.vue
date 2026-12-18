@@ -120,6 +120,7 @@ async function restore() {
   const old = undo.value
   if (!old) return
   const current: MyTask = { ...old, status: 'COMPLETED', progressPercent: 100,
+    personalVersion: old.personalVersion == null ? undefined : old.personalVersion + 1,
     version: old.version == null ? undefined : old.version + 1 }
   await setProgress(current, 'RESTORE')
 }
@@ -163,10 +164,27 @@ function chooseView(id: TaskView) {
   notice.value = ''
 }
 let timer: number
+function changed() {
+  const item = editing.value
+  return form.title !== (item?.title || '') || form.requirement !== (item?.requirement || '') ||
+    form.dueAt !== (item ? localMinute(item.dueAt) : '')
+}
+async function closeEditor(){
+  if (!tasks.loading && (!changed() || await confirmAction('放弃本次编辑？','未保存的内容会丢失。','放弃编辑')))
+    showCreate.value=false
+}
+function warnEdit(event: BeforeUnloadEvent) {
+  if(showCreate.value && changed()) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload',warnEdit))
+onUnmounted(() => window.removeEventListener('beforeunload',warnEdit))
 onBeforeRouteLeave(
   () =>
     !showCreate.value ||
-    (!form.title && !form.requirement && !form.dueAt) ||
+    !changed() ||
     confirmAction('离开事项编辑？', '未保存的内容会丢失。', '放弃编辑'),
 )
 onMounted(() => {
@@ -187,7 +205,7 @@ onMounted(() => {
     now.value = Date.now()
     if (!document.hidden && !tasks.loading && !showCreate.value && !tasks.error)
       void tasks.fetchPage(true).catch(() => undefined)
-  }, 30000)
+  }, 10000)
   if (account.account)
     void changePage(1).then(async () => {
       if (typeof route.query.edit !== 'string' || tasks.error || !mounted) return
@@ -391,7 +409,7 @@ function dateLabel(value?: string) {
         <p v-else-if="tasks.loading && !tasks.items.length" role="status">正在加载事项…</p>
         <div v-else-if="!visible.length && !tasks.error" class="task-empty">
           <template v-if="tasks.pageInfo?.counts.all"
-            ><h3>当前条件下没有事项</h3>
+            ><h3>{{ view === 'pending' && counts.find(c => c.id === 'pending')?.total === 0 ? '你的待办已全部完成' : '当前条件下没有事项' }}</h3>
             <button @click="reset">查看全部事项</button></template
           >
           <template v-else
@@ -430,6 +448,9 @@ function dateLabel(value?: string) {
                   <span>{{ task.source === 'PRIVATE' ? '私人事项' : task.spaceName }}</span>
                   <span v-if="matchesView(task, 'overdue', now) && sortOrder !== 'due'" class="late">已逾期</span>
                   <span v-else-if="task.deadlineState === 'DUE_SOON'" class="near-due">24 小时内截止</span>
+                  <span v-if="task.teamSize && task.teamSize > 1" class="team-count">
+                    {{ task.status === 'COMPLETED' ? '我已完成 · ' : '' }}团队 {{ task.teamDone }}/{{ task.teamSize }} 人完成
+                  </span>
                 </footer>
               </div>
               <ProgressSlider :value="task.progressPercent" :label="task.title + '进度'"
@@ -463,14 +484,14 @@ function dateLabel(value?: string) {
         </nav>
       </section>
     </template>
-    <div v-if="showCreate" class="modal-backdrop" @keydown.esc="!tasks.loading && (showCreate = false)">
+    <div v-if="showCreate" class="modal-backdrop" @keydown.esc="closeEditor">
       <section class="workspace-modal" role="dialog" aria-modal="true">
         <header>
           <div>
             <span class="section-label">私人事项</span>
             <h2>{{ editing ? '编辑事项' : '新建事项' }}</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="关闭" @click="showCreate = false">×</button>
+          <button class="icon-button" type="button" aria-label="关闭" @click="closeEditor">×</button>
         </header>
         <form @submit.prevent="submit">
           <p v-if="deadlineError || tasks.error" role="alert" class="workspace-alert">{{ deadlineError || tasks.error }}</p>
@@ -488,7 +509,7 @@ function dateLabel(value?: string) {
             ></textarea></label
           ><label>截止时间<input v-model="form.dueAt" type="datetime-local" @input="deadlineError = ''" /></label>
           <footer>
-            <button class="ghost-button" type="button" @click="showCreate = false">取消</button
+            <button class="ghost-button" type="button" @click="closeEditor">取消</button
             ><button class="primary-button" :disabled="tasks.loading || !form.title">
               {{ editing ? '保存修改' : '创建事项' }}
             </button>

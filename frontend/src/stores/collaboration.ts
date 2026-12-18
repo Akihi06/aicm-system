@@ -148,16 +148,16 @@ export const useCollaborationStore = defineStore('collaboration', {
         await this.reflectTask(await api.replaceExecutors(this.selectedTask!.task, ids, reason, mode))
       })
     },
-    async updateStatus(status: api.Progress) {
+    async updateStatus(status: api.Progress, personalVersion?: number) {
       if (!this.selectedTask) return
       await this.run(async () => {
-        await this.reflectTask(await api.updateOwnStatus(this.selectedTask!.task, status))
+        await this.reflectTask(await api.updateOwnStatus(this.selectedTask!.task, status, personalVersion))
       })
     },
-    async addComment(content: string) {
+    async addComment(content: string, replyTo?: string) {
       if (!this.selectedTask) return
       await this.run(async () => {
-        this.comments.push(await api.addComment(this.selectedTask!.task.id, content))
+        this.comments.push(await api.addComment(this.selectedTask!.task.id, content, replyTo))
       })
     },
     async readNotification(id: string) {

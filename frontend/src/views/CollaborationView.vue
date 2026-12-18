@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SuccessionPanel from '../components/SuccessionPanel.vue'
 import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, nextTick, onUnmounted, onMounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
@@ -14,8 +15,9 @@ import type {
 
 import { day } from '../domain/taskFilters'
 import { confirmAction } from './confirmAction'
-import { useRoute, onBeforeRouteLeave } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 const route = useRoute()
+const router=useRouter()
 const account = useAccountStore()
 const collaboration = useCollaborationStore()
 const spaceForm = reactive({ name: '', description: '' })
@@ -48,6 +50,10 @@ const spaceLabels: Record<string, string> = {
   MEMBER_JOINED: '加入了空间',
   MEMBER_LEFT: '退出了空间',
   MEMBER_REMOVED: '移除了成员',
+  DEPUTY_GRANTED:'已任命副管理员', DEPUTY_REVOKED:'已取消副管理员',
+  TAKEOVER_REQUESTED:'有人申请接管，请在成员与分工中查看', TAKEOVER_CANCELLED:'接管申请已终止',
+  TAKEOVER_APPROVED:'接管申请已批准', TAKEOVER_REJECTED:'接管申请已驳回',
+  REJOIN_REVIEW:'重新加入的成员有待确认分工',
   TRANSFER_REQUESTED: '发起了管理权转让',
   TRANSFER_REJECTED: '拒绝了管理权转让',
   TRANSFER_CANCELLED: '撤回了管理权转让',
@@ -83,8 +89,8 @@ const spaceGroups = computed(() => {
     s.name.toLowerCase().includes(spaceSearch.value.trim().toLowerCase()),
   )
   return [
-    { label: '我管理的', items: filtered.filter(s => !s.archivedAt && s.adminId === account.account?.id) },
-    { label: '我加入的', items: filtered.filter(s => !s.archivedAt && s.adminId !== account.account?.id) },
+    { label: '我管理的', items: filtered.filter(s => !s.archivedAt && (s.adminId === account.account?.id || s.deputy)) },
+    { label: '我加入的', items: filtered.filter(s => !s.archivedAt && s.adminId !== account.account?.id && !s.deputy) },
     { label: '已归档', items: filtered.filter(s => s.archivedAt) },
   ]
     .filter((group) => group.items.length)
@@ -113,11 +119,11 @@ const summary = computed(() => [
   { key: 'OVERDUE', label: '已逾期', total: collaboration.tasks.filter(isOverdue).length },
 ])
 function isOverdue(t: TaskDetails) {
-  return t.task.overallStatus !== 'COMPLETED' && t.deadlineDisplayState === 'OVERDUE'
+  return !archived.value && t.task.overallStatus !== 'COMPLETED' && t.deadlineDisplayState === 'OVERDUE'
 }
 function missing(t: TaskDetails) {
   return t.executors.some(
-    (e) => e.status !== 'COMPLETED' && !collaboration.current?.members.some((m) => m.userId === e.userId),
+    (e) => e.status !== 'COMPLETED' && (e.suspended || !collaboration.current?.members.some((m) => m.userId === e.userId)),
   )
 }
 const rows = computed(() =>
@@ -184,6 +190,8 @@ async function leave() {
     collaboration.current = null
     collaboration.tasks = []
     clearContext()
+    switching.value=true
+    await router.replace('/collaboration')
   }, '已退出空间。')
 }
 function canResend(inv: Invitation) {
@@ -218,6 +226,8 @@ async function closeTask() {
   )
     return
   collaboration.selectedTask = null
+  replyTo.value=undefined
+  if(route.query.task) await router.replace({path:'/collaboration',query:{space:activeSpaceId.value}})
   notice.value = collaboration.error = ''
   showTaskEditor.value = false
 }
@@ -230,9 +240,7 @@ function unsaved() {
   return (
     dirty() ||
     Object.values(drafts).some((s) => s.trim()) ||
-    showTaskForm.value ||
-    showInviteForm.value ||
-    showSpaceForm.value
+    modalChanged()
   )
 }
 onBeforeRouteLeave(
@@ -266,6 +274,7 @@ const guidance = (mode: ExecutionMode) =>
   mode === 'SINGLE' ? '请选择 1 位执行人' : '请至少选择 2 位执行人'
 async function perform(action: () => Promise<void>, success = '') {
   if (busy.value) return
+  generation++
   busy.value = true
   collaboration.error = notice.value = ''
   try {
@@ -288,8 +297,95 @@ function clearContext() {
   Object.assign(taskForm, { title: '', requirement: '', dueAt: '', executionMode: 'SINGLE' })
   Object.assign(inviteForm, { inviteeAccount: '', message: '' })
 }
-async function switchSpace(id: string) {
+const switching=ref(false)
+const lastSpaceKey='aicm-space-'+account.account?.id
+const replyTo=ref<api.TaskComment>()
+const mentionId=ref('')
+const commentField=ref<HTMLInputElement>()
+const syncNote=ref('')
+let syncing=false, disposed=false, generation=0
+function remember(id:string){
+  switching.value=false
+  try { sessionStorage.setItem(lastSpaceKey,id) } catch {}
+}
+function mention(){
+  if(mentionId.value) comment.value += (comment.value.endsWith(' ') || !comment.value ? '' : ' ')+'@'+memberName(mentionId.value)+' '
+  mentionId.value=''
+  commentField.value?.focus()
+}
+async function setDeputy(m:api.SpaceMember){
+  const label=m.deputy?'取消副管理员':'设为副管理员'
+  if(!await confirmAction(label+' · '+m.username+'？','副管理员可以邀请、移除普通成员和维护任务，不能转让、归档或解散空间。',label))return
+  await perform(async()=>{
+    await api.setDeputy(activeSpaceId.value!,m.userId,!m.deputy)
+    await collaboration.refreshAfterSave(()=>switchTab('成员与分工'))
+  },'成员权限已更新。')
+}
+function blocked(){
+  return disposed || busy.value || document.hidden || showSpaceForm.value || showTaskForm.value || showInviteForm.value
+}
+async function synchronize(){
+  const id=activeSpaceId.value, selected=collaboration.selectedTask, seq=generation
+  if(!id || syncing || blocked())return
+  syncing=true
+  try {
+    const next=await api.syncSpace(id,selected?.task.id)
+    if(blocked() || seq!==generation || id!==activeSpaceId.value || selected!==collaboration.selectedTask)return
+    syncNote.value=''
+    const previous=collaboration.current!.space
+    const updated=next.current.space
+    updated.deputy=next.current.members.some(m=>m.userId===account.account?.id && m.deputy)
+    if(previous.archivedAt!==updated.archivedAt || previous.adminId!==updated.adminId)
+      notice.value=updated.archivedAt?'空间已归档，仅可查看历史内容。':'空间信息已更新。'
+    collaboration.current=next.current
+    collaboration.spaces=collaboration.spaces.map(s=>s.id===id?updated:s)
+    collaboration.tasks=next.tasks
+    if(selected) {
+      const fresh=next.tasks.find(t=>t.task.id===selected.task.id)
+      if(!fresh){
+        collaboration.selectedTask=null
+        notice.value='该事项已删除或不可用。'
+        return
+      }
+      collaboration.comments=next.comments
+      collaboration.changes=next.changes
+      if(dirty() && fresh.task.version!==selected.task.version){
+        syncNote.value='事项有更新，已保留当前编辑。保存时会检查冲突。'
+      } else if(!dirty() && fresh.task.version!==selected.task.version){
+        const editing=showTaskEditor.value
+        collaboration.selectedTask=fresh
+        await initDetail()
+        showTaskEditor.value=editing || showTaskEditor.value
+      } else if(!dirty()) collaboration.selectedTask=fresh
+    }
+  } catch(e){
+    if(disposed || id!==activeSpaceId.value || seq!==generation)return
+    if(e instanceof Error && /权限|空间已不可用|空间不存在/.test(e.message)){
+      collaboration.current=collaboration.selectedTask=null
+      collaboration.spaces=collaboration.spaces.filter(s=>s.id!==id)
+      collaboration.tasks=[]
+      switching.value=true
+      notice.value='空间已不可用或你已不再是成员。'
+    }else syncNote.value='同步暂时中断，稍后自动重试。'
+  }finally{syncing=false}
+}
+let timer:number
+onMounted(()=>{
+  timer=window.setInterval(synchronize,4000)
+  document.addEventListener('visibilitychange',synchronize)
+  window.addEventListener('focus',synchronize)
+})
+onUnmounted(()=>{
+  disposed=true
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange',synchronize)
+  window.removeEventListener('focus',synchronize)
+})
+async function switchSpace(id: string, initial = false) {
   await collaboration.openSpace(id)
+  remember(id)
+  if (!initial) await router.replace({path:"/collaboration",query:{space:id}})
+  syncNote.value=''
   clearContext()
 }
 async function respond(id: string, spaceId: string, accept: boolean) {
@@ -310,15 +406,25 @@ function spaceDialog(edit: boolean) {
   Object.assign(spaceForm, { name: current?.name || '', description: current?.description || '' })
   showSpaceForm.value = true
 }
-function closeModal() {
+function modalChanged(){
+  const original = editingSpace.value ? collaboration.current?.space : undefined
+  return (showSpaceForm.value && (spaceForm.name !== (original?.name || '') || spaceForm.description !== (original?.description || ''))) ||
+    (showTaskForm.value && !!(taskForm.title || taskForm.requirement || taskForm.dueAt || taskForm.executorIds.length)) ||
+    (showInviteForm.value && !!(inviteForm.inviteeAccount || inviteForm.message))
+}
+async function closeModal() {
   if (collaboration.selectedTask) return
   if (busy.value) return
+  if (modalChanged() && !await confirmAction('放弃本次编辑？','未提交的表单内容会丢失。','放弃编辑')) return
+  if (showTaskForm.value) Object.assign(taskForm,{title:'',requirement:'',dueAt:'',executorIds:[],executionMode:'SINGLE'})
+  if (showInviteForm.value) Object.assign(inviteForm,{inviteeAccount:'',message:''})
   showSpaceForm.value = showInviteForm.value = showTaskForm.value = false
   collaboration.error = ''
 }
 
 const archived = computed(() => !!collaboration.current?.space.archivedAt)
-const isAdmin = computed(() => !archived.value && isManager.value)
+const deputy = computed(() => collaboration.current?.members.some(m=>m.userId===account.account?.id && m.deputy))
+const isAdmin = computed(() => !archived.value && (isManager.value || deputy.value))
 const isManager = computed(() =>
   collaboration.current?.members.some(
     (member) => member.userId === account.account?.id && member.role === 'SPACE_ADMIN',
@@ -334,12 +440,14 @@ const statusLabels: Record<ExecutionStatus, string> = {
 onMounted(() =>
   perform(async () => {
     if (!account.account) return
-    const previous = activeSpaceId.value
+    let previous = activeSpaceId.value
+    try { previous = sessionStorage.getItem(lastSpaceKey) || previous } catch {}
     collaboration.current = collaboration.selectedTask = null
     collaboration.tasks = []
     await collaboration.load()
     const invitation = route.query.invitation
     if (invitation) {
+      switching.value=true
       const index = collaboration.invitations.findIndex((i) => i.id === invitation)
       if (index < 0) notice.value = '这条邀请已处理或已失效。'
       else collaboration.invitations.unshift(...collaboration.invitations.splice(index, 1))
@@ -348,19 +456,31 @@ onMounted(() =>
     const space = collaboration.spaces.find((s) => s.id === (route.query.space || previous))
     if (route.query.space && !space) throw new Error('该空间已不可用或你已不是成员，请选择其他空间。')
     const id = space?.id || collaboration.spaces[0]?.id
-    if (id) await switchSpace(id)
+    if (id) await switchSpace(id,true)
+    else switching.value=true
+    if(id && route.query.tab==='members') await switchTab('成员与分工')
     const taskId = route.query.task
     if (typeof taskId === 'string') {
       if (!collaboration.tasks.some((t) => t.task.id === taskId))
         throw new Error('这条事项已不可用，请查看其他分工。')
       await openTask(taskId)
+      if(typeof route.query.comment==='string'){
+        await nextTick()
+        document.getElementById('comment-'+route.query.comment)?.scrollIntoView({block:'center'})
+      }
     }
   }),
 )
 async function createSpace() {
   if (editingSpace.value)
     await collaboration.updateSpace({ ...spaceForm, clearDescription: !spaceForm.description })
-  else await collaboration.createSpace(spaceForm)
+  else {
+    await collaboration.createSpace(spaceForm)
+    if(activeSpaceId.value) {
+      remember(activeSpaceId.value)
+      await router.replace({path:'/collaboration',query:{space:activeSpaceId.value}})
+    }
+  }
   clearContext()
   spaceForm.name = ''
   spaceForm.description = ''
@@ -376,8 +496,10 @@ async function inviteMember() {
 }
 
 async function openTask(id: string) {
+  replyTo.value=undefined
   await collaboration.openTask(id)
   await initDetail()
+  if (route.query.task !== id) await router.replace({path:'/collaboration',query:{space:activeSpaceId.value,task:id}})
 }
 async function initDetail() {
   const task = collaboration.selectedTask!.task
@@ -389,7 +511,7 @@ async function initDetail() {
         .slice(0, 16)
     : ''
   replacementExecutors.value = collaboration
-    .selectedTask!.executors.map((executor) => executor.userId)
+    .selectedTask!.executors.filter(e=>!e.suspended).map((executor) => executor.userId)
     .filter((id) => collaboration.current?.members.some((member) => member.userId === id))
   showTaskEditor.value = false
   await nextTick()
@@ -430,7 +552,8 @@ async function saveTask() {
 
 async function addComment() {
   if (!comment.value.trim()) return
-  await collaboration.addComment(comment.value)
+  await collaboration.addComment(comment.value,replyTo.value?.id)
+  replyTo.value=undefined
   comment.value = ''
 }
 
@@ -479,13 +602,14 @@ async function transfer(action: api.TransferAction) {
 }
 async function archiveSpace(archive: boolean) {
   const space = collaboration.current!.space
+  const overdue = collaboration.tasks.filter(t=>t.task.overallStatus!=='COMPLETED' && t.task.dueAt && Date.parse(t.task.dueAt)<Date.now()).length
   if (archive && !(await confirmAction('归档「' + space.name + '」？',
     '所有成员只能查看历史内容，事项将从我的任务移除，待处理的加入邀请会撤回。管理员可以恢复空间。', '确认归档'))) return
   await perform(async () => {
     await api.archive(space, archive)
     showSpaceForm.value = false
     await collaboration.refreshAfterSave(() => switchSpace(space.id))
-  }, archive ? '空间已归档。' : '空间已恢复，可以继续协作。')
+  }, archive ? '空间已归档。' : overdue ? '空间已恢复，有 '+overdue+' 条事项已逾期，请核对截止时间。' : '空间已恢复，可以继续协作。')
 }
 async function previewDissolution() {
   await perform(async () => {
@@ -503,6 +627,8 @@ async function dissolveSpace() {
     collaboration.selectedTask = null
     showSpaceForm.value = false
     clearContext()
+    switching.value=true
+    await router.replace('/collaboration')
   }, '空间已解散。')
 }
 async function deleteTask() {
@@ -517,11 +643,12 @@ async function deleteTask() {
       const id = collaboration.selectedTask!.task.id
       await collaboration.deleteTask()
       delete drafts[id]
+      await router.replace({path:'/collaboration',query:{space:activeSpaceId.value}})
     }, '已删除共享事项。')
 }
 async function updateStatus(status: number | 'RESTORE') {
   await perform(async () => {
-    await collaboration.updateStatus(status)
+    await collaboration.updateStatus(status, mine.value?.version)
   }, status === 'RESTORE' ? '已恢复完成前的进度。' : '你的进度已更新为 ' + status + '%')
 }
 function changeSnapshot(value?: string) {
@@ -586,7 +713,12 @@ function changeSnapshot(value?: string) {
       class="workspace-layout team-layout"
       :inert="busy || showSpaceForm || showInviteForm || showTaskForm"
     >
-      <aside class="space-sidebar">
+      <button class="mobile-switch ghost-button" :aria-expanded="switching" @click="switching=!switching">
+        <strong>{{ switching ? '收起空间列表' : (collaboration.current?.space.name || '选择空间') }}</strong>
+        <span v-if="collaboration.invitations.length">{{ collaboration.invitations.length }} 条邀请</span>
+        {{ switching ? '⌃' : '切换空间 ⌄' }}
+      </button>
+      <aside class="space-sidebar" :class="{ expanded:switching || !collaboration.current }">
         <div class="sidebar-heading">
           <div>
             <h1>我的空间</h1>
@@ -650,6 +782,7 @@ function changeSnapshot(value?: string) {
       </aside>
 
       <section class="workspace-main">
+        <small v-if="syncNote && !collaboration.selectedTask" role="status">{{ syncNote }}</small>
         <div v-if="!collaboration.current && busy" role="status">正在加载空间…</div>
         <div v-else-if="!collaboration.current" class="space-welcome">
           <template v-if="collaboration.invitations.length">
@@ -676,16 +809,16 @@ function changeSnapshot(value?: string) {
               <div class="space-title-line">
                 <h2>{{ collaboration.current.space.name }}</h2>
                 <span v-if="isManager" class="role-badge">空间管理员</span
-                ><span v-else class="role-badge member">成员</span>
+                ><span v-else class="role-badge member">{{ deputy?'副管理员':'成员' }}</span>
               </div>
               <p v-if="collaboration.current.space.description">{{ collaboration.current.space.description }}</p>
               <p>创建者 {{ collaboration.current.space.creatorName }} · 管理员 {{ memberName(collaboration.current.space.adminId) }}</p>
             </div>
             <div v-if="isAdmin" class="space-actions">
               <button class="ghost-button" @click="showInviteForm = true">邀请成员</button
-              ><button class="ghost-button" type="button" @click="spaceDialog(true)">空间设置</button>
+              ><button v-if="isManager" class="ghost-button" type="button" @click="spaceDialog(true)">空间设置</button>
             </div>
-            <button v-else-if="!archived" class="ghost-button" @click="leave">退出空间</button>
+            <button v-if="!isManager" class="ghost-button" @click="leave">退出空间</button>
           </header>
           <section v-if="archived" class="space-state">
             <span>已归档 · 仅可查看历史内容</span>
@@ -699,7 +832,7 @@ function changeSnapshot(value?: string) {
             </template>
             <template v-else>
               <span>等待 {{ memberName(pending) }} 确认接任管理员。</span>
-              <button v-if="isAdmin" class="ghost-button" @click="transfer('CANCEL')">撤回转让</button>
+              <button v-if="isManager" class="ghost-button" @click="transfer('CANCEL')">撤回转让</button>
             </template>
           </section>
           <nav class="work-tabs" aria-label="空间内容">
@@ -794,7 +927,7 @@ function changeSnapshot(value?: string) {
                   }}<small>{{
                     isOverdue(item)
                       ? '已逾期'
-                      : item.deadlineDisplayState === 'DUE_SOON'
+                      : !archived && item.deadlineDisplayState === 'DUE_SOON'
                         ? '即将到期'
                         : ''
                   }}</small></span
@@ -819,18 +952,23 @@ function changeSnapshot(value?: string) {
             <div class="member-line" v-for="m in collaboration.current.members" :key="m.id">
               <span class="member-avatar">{{ m.username.slice(0, 1).toUpperCase() }}</span
               ><strong>{{ m.username }}</strong
-              ><small>{{ m.role === 'SPACE_ADMIN' ? '管理员' : '成员' }}</small>
+              ><small>{{ m.role === 'SPACE_ADMIN' ? '管理员' : m.deputy ? '副管理员' : '成员' }}</small>
               <button class="ghost-button" @click="filterBy(m.userId)">
                 未完成 {{ workload(m.userId) }} · 查看分工
               </button>
               <button
-                v-if="isAdmin && m.role === 'MEMBER'"
+                v-if="isManager && !archived && m.role==='MEMBER'" class="ghost-button" @click="setDeputy(m)">
+                {{ m.deputy?'取消副管理员':'设为副管理员' }}
+              </button>
+              <button
+                v-if="isAdmin && m.role === 'MEMBER' && m.userId!==account.account?.id && (isManager || !m.deputy)"
                 class="danger-text"
                 @click="removeMember(m.userId)"
               >
                 移除
               </button>
             </div>
+            <SuccessionPanel :key="collaboration.current.space.id" :space="collaboration.current.space" :user="account.account.id" />
             <template v-if="isAdmin"
               ><h3>邀请记录</h3>
               <p v-if="!sent.length">还没有发送过邀请。</p>
@@ -871,6 +1009,7 @@ function changeSnapshot(value?: string) {
                 <p v-if="collaboration.error" class="workspace-alert" role="alert">
                   {{ collaboration.error }}
                 </p>
+                <small v-if="syncNote" role="status">{{ syncNote }}</small>
                 <p v-if="notice" role="status" class="saved-note">{{ notice }}</p>
               </div>
               <header>
@@ -927,12 +1066,13 @@ function changeSnapshot(value?: string) {
                     ><small>{{
                       !collaboration.current.members.some((m) => m.userId === executor.userId)
                         ? (executor.status === 'COMPLETED' ? '已离开 · 已完成' : '已离开 · 待改派')
-                        : statusLabels[executor.status]
+                        : executor.suspended ? '已重新加入 · 待改派' : statusLabels[executor.status]
                     }} · {{ executor.progressPercent == null ? '进度待填' : executor.progressPercent + '%' }}</small></span
                   >
                 </div>
               </div>
               <p v-if="archived" class="task-meta">空间已归档，仅可查看。</p>
+              <p v-else-if="mine?.suspended" class="task-meta">原分工待管理员确认，暂不计入个人待办。</p>
               <div v-else-if="mine" class="personal-status">
                 <ProgressSlider :value="mine.progressPercent" label="我的进度" :disabled="busy" @save="updateStatus">
                   我的进度
@@ -966,6 +1106,7 @@ function changeSnapshot(value?: string) {
                     </select></label
                   >
                   <p>{{ guidance(editMode) }}，留任成员的进度会保留。</p>
+                  <p v-if="collaboration.selectedTask.executors.some(e=>e.suspended)">重新加入者默认不勾选。勾选后保存可恢复原分工和进度，未勾选则转入历史。</p>
                   <label
                     v-for="member in collaboration.current?.members"
                     :key="member.id"
@@ -986,9 +1127,16 @@ function changeSnapshot(value?: string) {
 
               <section class="comments-section">
                 <h4>评论与进度说明</h4>
+                <div v-if="!archived" class="reply-tools">
+                  <select v-model="mentionId" aria-label="提及成员" @change="mention">
+                    <option value="">@ 提及成员</option>
+                    <option v-for="m in collaboration.current.members.filter(m=>m.userId!==account.account?.id)" :key="m.id" :value="m.userId">{{ m.username }}</option>
+                  </select>
+                  <button v-if="replyTo" class="ghost-button" @click="replyTo=undefined">回复 {{ replyTo.authorUsername }} ×</button>
+                </div>
                 <form v-if="!archived" @submit.prevent="perform(addComment, '评论已发表')">
                   <input
-                    v-model="comment"
+                    ref="commentField" v-model="comment"
                     required
                     maxlength="2000"
                     placeholder="补充说明或同步进展…"
@@ -996,12 +1144,14 @@ function changeSnapshot(value?: string) {
                 </form>
                 <small v-if="comment.trim()">评论未发表，在本页切换事项时会保留。</small>
                 <div v-if="!collaboration.comments.length" class="quiet-empty">暂无评论</div>
-                <article v-for="item in collaboration.comments" :key="item.id">
+                <article v-for="item in collaboration.comments" :key="item.id" :id="'comment-'+item.id" :class="{focused:item.id===route.query.comment}">
                   <span class="member-avatar">{{ item.authorUsername.slice(0, 1).toUpperCase() }}</span>
                   <div>
                     <strong>{{ item.authorUsername }}</strong>
                     <small>{{ new Date(item.createdAt).toLocaleString() }}</small>
+                    <small v-if="item.replyTo">回复 {{ collaboration.comments.find(c=>c.id===item.replyTo)?.authorUsername || '原评论已不可用' }}</small>
                     <p>{{ item.content }}</p>
+                    <button v-if="!archived" class="ghost-button" @click="replyTo=item;commentField?.focus()">回复</button>
                   </div>
                 </article>
               </section>
@@ -1219,4 +1369,19 @@ function changeSnapshot(value?: string) {
 .progress-summary {justify-content:space-between}
 progress {display:block;width:100%;height:8px;accent-color:var(--accent);margin-top:4px}
 .work-row progress {max-width:100px}
+.mobile-switch{display:none}
+.reply-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.reply-tools select{width:auto;max-width:100%}
+.focused{background:var(--wash);outline:2px solid var(--accent)}
+.member-line{flex-wrap:wrap}
+@media(max-width:820px){
+ .mobile-switch{display:flex;align-items:center;gap:8px;width:100%;font-size:13px;text-align:left}
+ .mobile-switch strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .mobile-switch span{color:var(--accent)}
+ .team-layout .space-sidebar:not(.expanded){display:none}
+ .team-layout .space-sidebar.expanded .space-list{max-height:38vh}
+ .invitation-panel{max-height:32vh;overflow:auto}
+ .team-layout .space-header{gap:8px}
+ .team-layout .space-title-line h2{font-size:20px}
+}
 </style>

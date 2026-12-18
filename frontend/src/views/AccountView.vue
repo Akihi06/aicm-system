@@ -5,8 +5,9 @@ import { computed, onUnmounted, onMounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
 import { initializeCsrf, refreshCsrf, emailEnabled } from '../api/csrf'
 
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 const router = useRouter()
+const route = useRoute()
 const account = useAccountStore()
 const mode = ref<'login' | 'register' | 'reset' | 'change'>(account.account ? 'change' : 'login')
 const csrfReady = ref(false)
@@ -124,7 +125,10 @@ async function submitLogin() {
   try {
     await account.login(loginForm)
     loginForm.password = ''
-    await router.replace(account.admin ? '/admin' : '/tasks')
+    const next = route.query.next
+    const destination = typeof next === 'string' && /^\/(tasks|collaboration|notifications|ai|governance|admin(?:\/[a-z]+)?)(?:[?#]|$)/.test(next)
+      ? next : (account.admin ? '/admin' : '/tasks')
+    await router.replace(destination)
   } catch {
     // Store exposes the server-safe error message beside the form.
   }

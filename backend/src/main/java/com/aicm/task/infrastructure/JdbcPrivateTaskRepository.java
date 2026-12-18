@@ -111,7 +111,7 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
                 JOIN task_executors te ON te.task_id=t.task_id AND te.user_id=?
                 JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE' AND s.archived_at IS NULL
                 JOIN space_members sm ON sm.space_id=t.space_id AND sm.user_id=? AND sm.ended_at IS NULL
-                WHERE t.moderation_status='VISIBLE'
+                WHERE t.moderation_status='VISIBLE' AND te.suspended=FALSE
                 """);
         List<Object> args = new ArrayList<>();
         args.add(userId);

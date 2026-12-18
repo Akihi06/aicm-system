@@ -63,6 +63,11 @@ export const usePrivateTasksStore = defineStore('privateTasks', {
     },
     async sharedProgress(task: MyTask, status: ExecutionStatus | number | 'RESTORE', userId: string) {
       await this.run(async () => {
+        if (task.personalVersion != null && task.version != null) {
+          await updateOwnStatus({ id: task.id, version: task.version } as import('../api/collaboration').SharedTask, status, task.personalVersion)
+          await this.refreshAfterSave()
+          return
+        }
         const current = await getTask(task.id)
         const mine = current.executors.find((e) => e.userId === userId)
         if (!mine || mine.status !== task.status || mine.progressPercent != task.progressPercent ||

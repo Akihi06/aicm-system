@@ -17,16 +17,19 @@ public class TaskPageQuery {
     private static final String BASE = """
         FROM (
           SELECT task_id,'PRIVATE' AS origin,title,requirement_text,due_at,task_status AS state,
-                 progress_percent,NULL AS space_id,NULL AS space_name,version,created_at
+                 progress_percent,NULL AS space_id,NULL AS space_name,version,created_at,
+                 NULL AS personal_version,NULL AS team_size,NULL AS team_done
             FROM private_tasks WHERE owner_id=:user
           UNION ALL
           SELECT t.task_id,'SHARED',t.title,t.requirement_text,t.due_at,e.execution_status,
                  CASE e.execution_status WHEN 'NOT_STARTED' THEN 0 WHEN 'COMPLETED' THEN 100 ELSE e.progress_percent END,
-                 t.space_id,s.name,t.version,t.created_at
+                 t.space_id,s.name,t.version,t.created_at,e.version,
+                 (SELECT COUNT(*) FROM task_executors team WHERE team.task_id=t.task_id),
+                 (SELECT COUNT(*) FROM task_executors team WHERE team.task_id=t.task_id AND team.execution_status='COMPLETED')
             FROM task_executors e JOIN shared_tasks t ON t.task_id=e.task_id
             JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE' AND s.archived_at IS NULL
             JOIN space_members m ON m.space_id=t.space_id AND m.user_id=e.user_id AND m.ended_at IS NULL
-            WHERE e.user_id=:user AND t.moderation_status='VISIBLE'
+            WHERE e.user_id=:user AND t.moderation_status='VISIBLE' AND e.suspended=FALSE
         ) mine
         """;
     private static final String PENDING = "state<>'COMPLETED'";
@@ -107,6 +110,7 @@ public class TaskPageQuery {
         return new MyTaskView(rs.getString("task_id"), rs.getString("origin"), rs.getString("title"),
                 rs.getString("requirement_text"), due, status, rs.getObject("progress_percent",Integer.class),
                 rs.getString("space_id"), rs.getString("space_name"), rs.getObject("version", Long.class),
-                rs.getTimestamp("created_at").toInstant(), deadline);
+                rs.getTimestamp("created_at").toInstant(), deadline,rs.getObject("personal_version",Long.class),
+                rs.getObject("team_size",Integer.class),rs.getObject("team_done",Integer.class));
     }
 }

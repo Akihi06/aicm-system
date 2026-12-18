@@ -29,6 +29,9 @@ export const useAccountStore = defineStore('account', {
   actions: {
     setSession(account: Account | null, admin = false, superAdmin = false) {
       if (this.account?.id !== account?.id || this.admin !== admin) {
+        try {
+          if (this.account) sessionStorage.removeItem('aicm-notice-' + this.account.id)
+        } catch {}
         useCollaborationStore().$reset()
         usePrivateTasksStore().$reset()
       }

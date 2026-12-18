@@ -60,3 +60,14 @@ test('rolling quota applies across addresses and stays within property limit', (
   assert.equal(send(), 'AICM_REJECTED')
   assert.ok(props.get('AICM_LIMIT').length < 9000)
 })
+
+test('reminders use a fixed template and preserve the verification channel', () => {
+  const {send, sent} = relay()
+  const reminder = {purpose: 'REMINDER', code: '000000', body: 'private_title'}
+  assert.equal(send({...reminder, code: '012345'}), 'AICM_REJECTED')
+  assert.equal(send(reminder), 'AICM_SENT')
+  assert.equal(sent[0][1], 'AICM 事项提醒')
+  assert.doesNotMatch(sent[0][2], /private_title|000000/)
+  assert.equal(send(reminder), 'AICM_REJECTED')
+  assert.equal(send({purpose: 'RESET'}), 'AICM_SENT')
+})
