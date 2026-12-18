@@ -63,7 +63,7 @@ function commit(input: HTMLInputElement) {
       </button>
     </div>
     <progress v-if="mode==='STEPS'" :aria-label="label+'（自动）'" :value="value??0" max="100"/>
-    <input v-else-if="mode!=='SIMPLE'" type="range" min="0" max="100" step="1" :value="value ?? 0"
+    <input v-else-if="mode!=='SIMPLE'" type="range" min="0" max="100" step="1" :value="preview ?? value ?? 0"
       :aria-label="label" :disabled="disabled"
       @input="preview = ($event.target as HTMLInputElement).valueAsNumber"
       @pointercancel="preview = undefined"

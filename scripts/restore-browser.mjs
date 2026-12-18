@@ -25,6 +25,22 @@ try {
 
   // An intentional navigation still protects edits. A rejected session must not.
   await p.goto('/tasks')
+  const slider = p.locator('.private-progress input[type=range]:enabled').first()
+  const progress = button('调整进度和查看记录 · 换机后新建')
+  await slider.press('ArrowRight')
+  await progress.getByText('1%', { exact: true }).waitFor()
+  await p.reload()
+  await progress.getByText('1%', { exact: true }).waitFor()
+  const track = await slider.boundingBox()
+  const y = track.y + track.height / 2
+  await p.mouse.move(track.x + 10, y)
+  await p.mouse.down()
+  await p.mouse.move(track.x + track.width / 2, y, { steps: 10 })
+  await p.mouse.up()
+  await progress.getByText('50%', { exact: true }).waitFor()
+  await p.reload()
+  await progress.getByText('50%', { exact: true }).waitFor()
+  console.log('Keyboard and drag progress persisted after reload.')
   await button('更多操作 换机后新建').click()
   await button('编辑事项').click()
   const title = p.getByPlaceholder('需要完成什么？')
