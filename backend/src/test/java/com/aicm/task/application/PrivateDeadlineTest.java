@@ -13,7 +13,7 @@ class PrivateDeadlineTest {
 
     @Test void manualAndAiRejectOverdueBeforeInsert() {
         var repo = mock(PrivateTaskRepository.class);
-        var service = new PrivateTaskService(repo, Clock.fixed(now, ZoneOffset.UTC), mock(com.aicm.audit.AuditLog.class));
+        var service = new PrivateTaskService(repo, Clock.fixed(now, ZoneOffset.UTC), mock(com.aicm.audit.AuditLog.class),mock(com.aicm.task.application.ProgressLedger.class));
         for (TaskSource source : new TaskSource[]{TaskSource.MANUAL, TaskSource.AI_CONFIRMED}) {
             var ex = assertThrows(TaskException.class, () -> service.create("owner", UUID.randomUUID().toString(),
                     "作业", null, now.minusMillis(1), source));

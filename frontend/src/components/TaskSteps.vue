@@ -4,8 +4,8 @@ import {steps,type Step} from '../api/privateTasks'
 import {confirmAction} from '../views/confirmAction'
 import {onBeforeRouteLeave} from 'vue-router'
 const props=defineProps<{taskId:string;shared?:boolean;manager?:boolean;archived?:boolean;user?:string;
-  people?:{userId:string;username:string}[];progress?:number|null;locked?:boolean}>()
-const emit=defineEmits<{apply:[number]}>()
+  people?:{userId:string;username:string}[];progress?:number|null;locked?:boolean; mode?:string}>()
+const emit=defineEmits<{apply:[number];changed:[]}>()
 const items=ref<Step[]>([]), busy=ref(false), error=ref(''), editing=ref<Step>()
 const title=ref(''),person=ref('')
 const canEdit=computed(()=>!props.archived && (!props.shared || props.manager))
@@ -40,6 +40,7 @@ async function run(method='GET',item?:Step,body?:object){
     if(method!=='GET'){
       if(method==='POST' || editing.value?.id===item?.id)edit()
       error.value=''
+      emit('changed')
     }
   }catch(e){if(request===seq)error.value=(e as Error).message}
   finally{if(request===seq)busy.value=false}
@@ -89,7 +90,8 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener('beforeun
     <small v-else-if="!items.length">还没有子任务</small>
     <div v-if="!archived && mine && relevant.length" class="step-summary">
       <small>{{ shared?'我的分工和共同子任务':'子任务完成比例' }} · {{ percent }}%</small>
-      <button type="button" :disabled="busy || locked || dirty() || percent===progress" @click="apply">应用到我的进度</button>
+      <small v-if="mode==='STEPS'">进度自动同步</small>
+      <button v-else-if="mode!=='SIMPLE'" type="button" :disabled="busy || locked || dirty() || percent===progress" @click="apply">应用到我的进度</button>
     </div>
     <p v-if="error" role="alert" class="workspace-alert">{{ error }}</p>
   </section>

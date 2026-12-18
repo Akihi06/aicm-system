@@ -175,7 +175,7 @@ public class AiWorkflowService {
     }
     @Transactional public Object applySuggestion(String ownerId,String id,long version){
         SuggestionView s=requireSuggestion(ownerId,id);if(!"PENDING".equals(s.status()))throw conflict("建议已被处理");Set<String> f=Set.copyOf(s.changedFields());Object result;
-        if("PRIVATE".equals(s.targetTaskType()))result=privateTasks.update(ownerId,s.targetTaskId(),s.baseVersion(),f.contains("title")?s.proposedTitle():null,s.proposedRequirement(),f.contains("requirement"),s.proposedDueAt(),f.contains("dueAt"));
+        if("PRIVATE".equals(s.targetTaskType()))result=privateTasks.applySuggestion(ownerId,s.targetTaskId(),s.baseVersion(),f.contains("title")?s.proposedTitle():null,s.proposedRequirement(),f.contains("requirement"),s.proposedDueAt(),f.contains("dueAt"));
         else result=collaboration.updateTask(ownerId,s.targetTaskId(),s.baseVersion(),UUID.randomUUID().toString(),f.contains("title")?s.proposedTitle():null,s.proposedRequirement(),f.contains("requirement"),s.proposedDueAt(),f.contains("dueAt"));
         if(!repository.markSuggestion(ownerId,id,version,"PENDING","APPLIED",clock.instant()))throw conflict("建议状态已变化");
         auditLog.record(ownerId, "AI_SUGGESTION_APPLIED", s.targetTaskType() + "_TASK", s.targetTaskId());

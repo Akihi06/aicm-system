@@ -28,6 +28,6 @@ public interface PrivateTaskRepository {
             Integer progressPercent,
             String spaceId,
             String spaceName,
-            Instant createdAt
+            Instant createdAt, String progressMode
     ) { }
 }

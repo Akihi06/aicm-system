@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import TaskSteps from '../components/TaskSteps.vue'
 import SuccessionPanel from '../components/SuccessionPanel.vue'
+import {confirmProgress} from './progress'
+import type {ProgressChange} from '../api/privateTasks'
 import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, nextTick, onUnmounted, onMounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
@@ -666,10 +668,20 @@ async function deleteTask() {
       await router.replace({path:'/collaboration',query:{space:activeSpaceId.value}})
     }, '已删除共享事项。')
 }
-async function updateStatus(status: number | 'RESTORE') {
+async function updateStatus(input:ProgressChange) {
+  const task=collaboration.selectedTask?.task, member=mine.value
+  if(!task||!member||busy.value)return
+  let status
+  try {status=await confirmProgress(input,task.id,true,member.userId)}
+  catch {notice.value='暂时无法核对子任务，请重试。';return}
+  if(status===null)return
+  if(task.id!==collaboration.selectedTask?.task.id || task.version!==collaboration.selectedTask.task.version || member.version!==mine.value?.version){
+    notice.value='分工或进度已变化，请核对最新状态。'
+    return
+  }
   await perform(async () => {
-    await collaboration.updateStatus(status, mine.value?.version)
-  }, status === 'RESTORE' ? '已恢复完成前的进度。' : '你的进度已更新为 ' + status + '%')
+    await collaboration.updateStatus(status, member.version)
+  }, status === 'RESTORE' ? '已恢复完成前的进度。' : typeof status==='number'?'你的进度已更新为 ' + status + '%':'我的进度已更新。')
 }
 function changeSnapshot(value?: string) {
   if (!value) return '无'
@@ -684,6 +696,7 @@ function changeSnapshot(value?: string) {
       executors: '执行人',
       executionMode: '执行方式',
       status: '状态',
+      automatic: '子任务自动计算', executor: '执行人',
       previousProgress: '原执行人进度',
       progressPercent: '进度（%）',
       reason: '原因',
@@ -1096,10 +1109,10 @@ function changeSnapshot(value?: string) {
               <p v-if="archived" class="task-meta">空间已归档，仅可查看。</p>
               <p v-else-if="mine?.suspended" class="task-meta">原分工待管理员确认，暂不计入个人待办。</p>
               <div v-else-if="mine" class="personal-status">
-                <ProgressSlider :value="mine.progressPercent" label="我的进度" :disabled="busy" @save="updateStatus">
+                <ProgressSlider :key="mine.taskId" :task-id="mine.taskId" :user="mine.userId" shared :mode="mine.progressMode" :version="collaboration.selectedTask.task.version" :value="mine.progressPercent" label="我的进度" :disabled="busy" @save="updateStatus">
                   我的进度
                 </ProgressSlider>
-                <button class="ghost-button" :disabled="busy" @click="updateStatus(mine.status === 'COMPLETED' ? 'RESTORE' : 100)">
+                <button v-if="mine.progressMode!=='STEPS'" class="ghost-button" :disabled="busy" @click="updateStatus(mine.status === 'COMPLETED' ? 'RESTORE' : 100)">
                   {{ mine.status === 'COMPLETED' ? '恢复原进度' : '标记完成' }}
                 </button>
               </div>
@@ -1156,7 +1169,7 @@ function changeSnapshot(value?: string) {
                 </button>
               </form>
 
-              <TaskSteps ref="stepsPanel" :key="collaboration.selectedTask.task.id" shared
+              <TaskSteps ref="stepsPanel" :mode="mine?.progressMode" @changed="synchronize" :key="collaboration.selectedTask.task.id" shared
                 :task-id="collaboration.selectedTask.task.id" :user="account.account?.id" :people="availablePeople"
                 :progress="mine?.progressPercent" :manager="isAdmin" :archived="archived" :locked="busy"
                 @apply="updateStatus"/>

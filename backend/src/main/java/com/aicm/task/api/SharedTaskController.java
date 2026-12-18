@@ -48,7 +48,7 @@ public class SharedTaskController {
     @PutMapping("/tasks/{taskId}/executors") ApiResponse<?> replaceExecutors(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
             @RequestHeader("If-Match") long version,@Valid @RequestBody ReplaceExecutorsRequest request){return ok(service.replaceExecutors(user.id(),taskId,version,request.executorIds(),request.reason(),request.executionMode(),weights(request.workloads())));}
     @PatchMapping("/tasks/{taskId}/execution-status") ApiResponse<?> updateStatus(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
-            @RequestHeader("If-Match") long version,@RequestBody UpdateExecutionStatusRequest request){return ok(service.updateOwnExecutionStatus(user.id(),taskId,version,request.status(),request.progressPercent(),request.restore(),request.personalVersion()));}
+            @RequestHeader("If-Match") long version,@RequestBody UpdateExecutionStatusRequest request){return ok(service.updateOwnExecutionStatus(user.id(),taskId,version,request.status(),com.aicm.task.application.ProgressLedger.integer(request.progressPercent()),request.restore(),request.personalVersion(),request.progressMode(),request.confirmIncomplete()));}
     @PostMapping("/tasks/{taskId}/comments") @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<?> comment(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,@Valid @RequestBody AddCommentRequest request){return ok(service.addComment(user.id(),taskId,request.content(),request.replyTo()));}
     @GetMapping("/tasks/{taskId}/comments") ApiResponse<?> comments(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId){return ok(service.listComments(user.id(),taskId));}
@@ -68,6 +68,6 @@ public class SharedTaskController {
             String dueAt,@NotNull ExecutionMode executionMode,@NotEmpty List<String> executorIds,java.util.Map<String,java.math.BigDecimal> workloads){}
     public record UpdateSharedTaskRequest(@Size(max=100) String title,@Size(max=2000) String requirement,boolean clearRequirement,String dueAt,boolean clearDueAt){}
     public record ReplaceExecutorsRequest(ExecutionMode executionMode,@NotEmpty List<String> executorIds,@NotBlank @Size(max=300) String reason,java.util.Map<String,java.math.BigDecimal> workloads){}
-    public record UpdateExecutionStatusRequest(ExecutionStatus status,Integer progressPercent,boolean restore, Long personalVersion){}
+    public record UpdateExecutionStatusRequest(ExecutionStatus status,java.math.BigDecimal progressPercent,boolean restore, Long personalVersion,String progressMode,boolean confirmIncomplete){}
     public record AddCommentRequest(@NotBlank @Size(max=2000) String content,String replyTo){}
 }

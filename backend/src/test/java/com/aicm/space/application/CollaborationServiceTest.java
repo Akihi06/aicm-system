@@ -20,7 +20,7 @@ class CollaborationServiceTest {
     private CollaborationService service;
     private final Instant now = Instant.parse("2026-12-02T06:00:00Z");
 
-    @BeforeEach void setUp(){repository=mock(CollaborationRepository.class);service=new CollaborationService(repository,new ObjectMapper(),Clock.fixed(now,ZoneOffset.UTC),mock(com.aicm.audit.AuditLog.class));}
+    @BeforeEach void setUp(){repository=mock(CollaborationRepository.class);service=new CollaborationService(repository,new ObjectMapper(),Clock.fixed(now,ZoneOffset.UTC),mock(com.aicm.audit.AuditLog.class),mock(com.aicm.task.application.ProgressLedger.class));}
 
     @Test void createsSpaceAndMakesCreatorTheOnlyAdmin(){
         when(repository.findIdempotentResult("u1","CREATE_SPACE","11111111-1111-1111-1111-111111111111")).thenReturn(Optional.empty());
@@ -166,9 +166,9 @@ class CollaborationServiceTest {
         var mine = new TaskExecutor("t","u1","u1",ExecutionStatus.IN_PROGRESS,now,null,2,20,0);
         when(repository.findTask("t")).thenReturn(Optional.of(task));
         when(repository.findExecutor("t","u1")).thenReturn(Optional.of(mine));
-        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u1","t",4,null,60,false,1L))
+        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u1","t",4,null,60,false,1L,null,false))
                 .isInstanceOf(CollaborationException.class).hasMessageContaining("其他页面更新");
-        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u1","t",2,null,60,false,2L))
+        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u1","t",2,null,60,false,2L,null,false))
                 .isInstanceOf(CollaborationException.class).hasMessageContaining("分工已变化");
         verify(repository,never()).updateTaskStatus(anyString(),anyLong(),any(),any());
     }
@@ -180,7 +180,7 @@ class CollaborationServiceTest {
                 ExecutionMode.SINGLE,ExecutionStatus.IN_PROGRESS,2,now,now)));
         when(repository.findExecutor("t","u2")).thenReturn(Optional.of(new TaskExecutor(
                 "t","u2","u2",ExecutionStatus.IN_PROGRESS,now,null,2,70,0,true)));
-        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u2","t",2,null,90,false,2L))
+        assertThatThrownBy(() -> service.updateOwnExecutionStatus("u2","t",2,null,90,false,2L,null,false))
                 .isInstanceOf(CollaborationException.class).hasMessageContaining("待管理员确认");
         verify(repository,never()).updateTaskStatus(anyString(),anyLong(),any(),any());
     }

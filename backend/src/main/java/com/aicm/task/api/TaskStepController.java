@@ -8,6 +8,9 @@ import com.aicm.space.application.CollaborationRepository;
 import com.aicm.space.domain.SpaceRole;
 import com.aicm.space.domain.SpaceStatus;
 import com.aicm.task.application.TaskException;
+import com.aicm.task.application.PrivateTaskService;
+import com.aicm.space.application.CollaborationService;
+import com.aicm.task.application.ProgressLedger;
 import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,7 +24,12 @@ public class TaskStepController {
     private final JdbcTemplate db;
     private final CollaborationRepository repo;
     private final AuditLog audit;
-    public TaskStepController(JdbcTemplate db,CollaborationRepository repo,AuditLog audit) {
+    private final PrivateTaskService personal;
+    private final CollaborationService team;
+    private final ProgressLedger ledger;
+    public TaskStepController(JdbcTemplate db,CollaborationRepository repo,AuditLog audit,
+                              PrivateTaskService personal,CollaborationService team,ProgressLedger ledger) {
+        this.personal=personal; this.team=team; this.ledger=ledger;
         this.db=db; this.repo=repo; this.audit=audit;
     }
     public record Step(String id,String title,String assignee,boolean done,long version) {}
@@ -66,6 +74,18 @@ public class TaskStepController {
         return ApiResponse.success(list(a,task),TraceContext.current());
     }
 
+    private void sync(String user,String kind,String id){
+        if("tasks".equals(kind)) team.syncSteps(user,id);
+        else personal.syncSteps(user,id);
+    }
+
+    @GetMapping("/history")
+    @Transactional(readOnly=true)
+    public ApiResponse<?> history(@AuthenticationPrincipal AccountPrincipal actor,@PathVariable String kind,@PathVariable String taskId) {
+        access(actor.id(),kind,taskId,false);
+        return ApiResponse.success(ledger.history("tasks".equals(kind),taskId,actor.id()),TraceContext.current());
+    }
+
     @GetMapping
     @Transactional(readOnly=true)
     public ApiResponse<?> read(@AuthenticationPrincipal AccountPrincipal actor,@PathVariable String kind,@PathVariable String taskId) {
@@ -80,6 +100,7 @@ public class TaskStepController {
         if(list(a,taskId).size()>=100) throw new TaskException("STEP-LIMIT",HttpStatus.BAD_REQUEST,"每条事项最多 100 个子任务");
         String id=UUID.randomUUID().toString();
         db.update("INSERT INTO task_steps(step_id,"+a.column()+",title,assignee) VALUES(?,?,?,?)",id,taskId,title(body,a),body.assignee());
+        sync(actor.id(),kind,taskId);
         audit.record(actor.id(),"STEP_CREATED","TASK",taskId);
         return response(a,taskId);
     }
@@ -101,6 +122,7 @@ public class TaskStepController {
             updated=db.update("UPDATE task_steps SET title=?,assignee=?,version=version+1"+where,title(body,a),body.assignee(),taskId,id,version);
         }
         if(updated!=1) throw conflict();
+        sync(actor.id(),kind,taskId);
         audit.record(actor.id(),"STEP_UPDATED","TASK",taskId);
         return response(a,taskId);
     }
@@ -112,6 +134,7 @@ public class TaskStepController {
         if(!a.manager()) throw denied();
         if(db.update("DELETE FROM task_steps WHERE "+a.column()+"=? AND step_id=? AND version=?",taskId,id,version)!=1)
             throw conflict();
+        sync(actor.id(),kind,taskId);
         audit.record(actor.id(),"STEP_DELETED","TASK",taskId);
         return response(a,taskId);
     }

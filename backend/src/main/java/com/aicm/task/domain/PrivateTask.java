@@ -13,5 +13,10 @@ public record PrivateTask(
         TaskSource source,
         long version,
         Instant createdAt,
-        Instant updatedAt
-) { }
+        Instant updatedAt, String progressMode, long lastEditVersion
+) {
+    public PrivateTask(String id,String owner,String title,String requirement,Instant dueAt,int percent,
+                       ExecutionStatus status,TaskSource source,long version,Instant createdAt,Instant updatedAt){
+        this(id,owner,title,requirement,dueAt,percent,status,source,version,createdAt,updatedAt,"MANUAL",version);
+    }
+}

@@ -35,7 +35,7 @@ call("sessions",login)
 headers["X-CSRF-TOKEN"] = call("csrf")["token"]
 if seed:
     call("spaces",dict(name="异机验收空间"))
-    task = call("private-tasks",dict(title="恢复验收",dueAt="2032-02-29T08:00:00Z"))
+    task = call("private-tasks",dict(title="恢复验收",progressMode="STEPS",dueAt="2032-02-29T08:00:00Z"))
     call("private-tasks/"+task["id"]+"/steps",dict(title="校对"))
     call("my-tasks/"+task["id"]+"/star",dict(enabled=True),"PUT")
 page = call("my-tasks/page",dict(view="all",page=1,size=20,sort="important",calendarMonth="2032-02-01"))
@@ -45,9 +45,16 @@ assert task["title"] == "恢复验收" and task["id"] in page["starred"]
 path = "private-tasks/"+task["id"]
 step = call(path+"/steps")[0]
 assert step["title"] == "校对" and not step["done"]
+assert task["progressMode"] == "STEPS" and task["progressPercent"] == 0
+assert call(path+"/steps/history")[0]["newMode"] == "STEPS"
 if not seed:
     result = call(path+"/steps/"+step["id"],dict(done=True),"PATCH",step["version"])
     assert result[0]["done"] and call(path+"/steps")[0]["done"]
-    call(path,dict(title="恢复后修改"),"PATCH",task["version"])
+    assert call(path)["progressPercent"] == 100
+    assert call(path+"/steps/history")[0]["newPercent"] == 100
+    call(path+"/steps/"+step["id"],dict(done=False),"PATCH",result[0]["version"])
+    current=call(path)
+    assert current["progressPercent"] == 0
+    call(path,dict(title="恢复后修改"),"PATCH",current["version"])
     assert call(path)["title"] == "恢复后修改"
 print("Passed:",sys.argv[1],"login, task, calendar, stars, checklist and write verification")

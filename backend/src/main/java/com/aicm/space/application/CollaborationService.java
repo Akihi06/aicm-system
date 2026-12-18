@@ -1,5 +1,6 @@
 package com.aicm.space.application;
 
+import com.aicm.task.application.ProgressLedger;
 import com.aicm.audit.AuditLog;
 
 import com.aicm.notification.domain.Notification;
@@ -22,17 +23,19 @@ public class CollaborationService {
     private final CollaborationRepository repository;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final ProgressLedger ledger;
 
     @Autowired
-    public CollaborationService(CollaborationRepository repository, ObjectMapper objectMapper, AuditLog auditLog) {
-        this(repository, objectMapper, Clock.systemUTC(), auditLog);
+    public CollaborationService(CollaborationRepository repository, ObjectMapper objectMapper, AuditLog auditLog, ProgressLedger ledger) {
+        this(repository, objectMapper, Clock.systemUTC(), auditLog,ledger);
     }
 
-    CollaborationService(CollaborationRepository repository, ObjectMapper objectMapper, Clock clock, AuditLog auditLog) {
+    CollaborationService(CollaborationRepository repository, ObjectMapper objectMapper, Clock clock, AuditLog auditLog, ProgressLedger ledger) {
         this.auditLog = auditLog;
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.ledger=ledger;
     }
 
     @Transactional
@@ -431,6 +434,7 @@ public class CollaborationService {
         for (String retained:next) if(old.containsKey(retained) && old.get(retained).suspended())
             repository.resumeExecutor(taskId,retained);
         applyWorkloads(taskId,next,workloads);
+        syncExecutors(userId,taskId);
         ExecutionStatus overall=calculateOverall(repository.findExecutors(taskId),mode);
         boolean updated=repository.updateTaskAssignment(taskId,version,mode,overall,now());
         if(!updated) throw versionConflict("事项");
@@ -443,7 +447,7 @@ public class CollaborationService {
 
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public TaskDetails updateOwnExecutionStatus(String userId,String taskId,long taskVersion,ExecutionStatus status,
-                                                 Integer percent,boolean restore,Long personalVersion){
+                                                 Integer percent,boolean restore,Long personalVersion,String requested,boolean confirmed){
         // Serialize aggregation with assignment and membership changes before reading the latest versions.
         Space space=activeSpace(requireTask(taskId).spaceId());
         requireMember(space.id(),userId);
@@ -456,12 +460,19 @@ public class CollaborationService {
                 throw conflict("ASSIGNMENT-CONFLICT","事项内容或分工已变化，请核对最新分工");
             taskVersion=task.version();
         }
+        String mode=requested==null?executor.progressMode():requested;
+        if ("STEPS".equals(mode)) {
+            if(requested==null || status!=null || percent!=null || restore)
+                throw conflict("PROGRESS-AUTO","请通过勾选子任务更新进度");
+            percent=ledger.counts(true,taskId,userId).percent();
+        }
         if ((status!=null?1:0) + (percent!=null?1:0) + (restore?1:0) != 1)
             throw bad("TASK-PROGRESS","请选择一种更新进度的方式");
         Integer resume = executor.resumePercent();
         if (restore) {
             if (executor.status()!=ExecutionStatus.COMPLETED) throw versionConflict("进度");
-            percent=resume;
+            if(requested!=null) throw bad("TASK-PROGRESS","还原时不能同时更改模式");
+            percent="SIMPLE".equals(mode)?Integer.valueOf(0):resume;
             if (percent==null) status=ExecutionStatus.IN_PROGRESS;
         }
         if (percent!=null) {
@@ -471,6 +482,7 @@ public class CollaborationService {
         } else if (status==ExecutionStatus.NOT_STARTED) percent=0;
         else if (status==ExecutionStatus.COMPLETED) percent=100;
         else if (executor.status()==ExecutionStatus.IN_PROGRESS) percent=executor.progressPercent();
+        if(!"STEPS".equals(mode)) ledger.check(true,taskId,userId,mode,percent,confirmed);
         if (status==ExecutionStatus.COMPLETED && executor.status()!=ExecutionStatus.COMPLETED)
             resume=executor.progressPercent();
         Instant now=now();
@@ -479,12 +491,45 @@ public class CollaborationService {
         if(status==ExecutionStatus.IN_PROGRESS && started==null) started=now;
         if(status==ExecutionStatus.COMPLETED){if(started==null)started=now;completed=now;}
         if(!repository.updateExecutorStatus(taskId,userId,executor.version(),status,started,completed,percent,resume)) throw versionConflict("执行状态");
+        ledger.record(true,taskId,userId,userId,executor.progressMode(),mode,executor.progressPercent(),percent);
         ExecutionStatus overall=calculateOverall(repository.findExecutors(taskId),task.executionMode());
         if(!repository.updateTaskStatus(taskId,taskVersion,overall,now)) throw versionConflict("事项");
         if(overall==ExecutionStatus.COMPLETED && task.overallStatus()!=overall && !userId.equals(space.adminId()))
             notifyOne(space.adminId(),id(),"TASK",taskId,Map.of("type","TEAM_DONE","title",task.title()));
         change(taskId,userId,"EXECUTION_STATUS",new ProgressSnapshot(executor.status(),executor.progressPercent()),new ProgressSnapshot(status,percent));
         return details(requireTask(taskId));
+    }
+
+    // Called inside the step or reassignment transaction while holding the space lock.
+    private boolean syncExecutors(String actor,String taskId) {
+        boolean changed=false;
+        for(var ex:repository.findExecutors(taskId)){
+            if(ex.suspended() || !"STEPS".equals(ex.progressMode())) continue;
+            int value=ledger.counts(true,taskId,ex.userId()).percent();
+            if(Objects.equals(value,ex.progressPercent())) continue;
+            Instant time=now();
+            var state=value==0?ExecutionStatus.NOT_STARTED:value==100?ExecutionStatus.COMPLETED:ExecutionStatus.IN_PROGRESS;
+            Instant started=value==0?null:ex.startedAt()==null?time:ex.startedAt();
+            if(!repository.updateExecutorStatus(taskId,ex.userId(),ex.version(),state,started,value==100?time:null,
+                    value,value==100?ex.progressPercent():ex.resumePercent())) throw versionConflict("执行状态");
+            ledger.record(true,taskId,ex.userId(),actor,"STEPS","STEPS",ex.progressPercent(),value);
+            change(taskId,actor,"EXECUTION_STATUS",new ProgressSnapshot(ex.status(),ex.progressPercent()),
+                    Map.of("status",state,"progressPercent",value,"executor",ex.username(),"automatic",true));
+            changed=true;
+        }
+        return changed;
+    }
+
+    @Transactional
+    public void syncSteps(String actor,String taskId){
+        if(!syncExecutors(actor,taskId)) return;
+        var task=requireTask(taskId);
+        var overall=calculateOverall(repository.findExecutors(taskId),task.executionMode());
+        if(!repository.updateTaskStatus(taskId,task.version(),overall,now())) throw versionConflict("事项");
+        if(overall==ExecutionStatus.COMPLETED && task.overallStatus()!=overall){
+            var admin=activeSpace(task.spaceId()).adminId();
+            if(!actor.equals(admin)) notifyOne(admin,id(),"TASK",taskId,Map.of("type","TEAM_DONE","title",task.title()));
+        }
     }
 
     @Transactional

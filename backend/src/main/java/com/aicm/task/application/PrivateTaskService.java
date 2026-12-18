@@ -23,13 +23,15 @@ public class PrivateTaskService {
     private static final String CREATE_OPERATION = "CREATE_PRIVATE_TASK";
     private final PrivateTaskRepository repository;
     private final Clock clock;
+    private final ProgressLedger ledger;
 
     @Autowired
-    public PrivateTaskService(PrivateTaskRepository repository, AuditLog auditLog) {
-        this(repository, Clock.systemUTC(), auditLog);
+    public PrivateTaskService(PrivateTaskRepository repository, AuditLog auditLog, ProgressLedger ledger) {
+        this(repository, Clock.systemUTC(), auditLog,ledger);
     }
 
-    PrivateTaskService(PrivateTaskRepository repository, Clock clock, AuditLog auditLog) {
+    PrivateTaskService(PrivateTaskRepository repository, Clock clock, AuditLog auditLog,ProgressLedger ledger) {
+        this.ledger=ledger;
         this.auditLog = auditLog;
         this.repository = repository;
         this.clock = clock;
@@ -38,6 +40,16 @@ public class PrivateTaskService {
     @Transactional
     public PrivateTask create(String ownerId, String idempotencyKey, String title, String requirement,
                               Instant dueAt, TaskSource source) {
+        return create(ownerId,idempotencyKey,title,requirement,dueAt,source,null,null);
+    }
+
+    @Transactional
+    public PrivateTask create(String ownerId,String idempotencyKey,String title,String requirement,
+                              Instant dueAt,TaskSource source,String progressMode,Integer initial) {
+        String mode=progressMode==null?"MANUAL":progressMode;
+        int value=initial==null?0:initial;
+        ProgressLedger.validate(mode,value);
+        if(mode.equals("STEPS") && value!=0) throw new TaskException("PROGRESS-AUTO",HttpStatus.BAD_REQUEST,"新建事项还没有子任务，自动进度从 0% 开始");
         validateKey(idempotencyKey);
         validateContent(title, requirement);
         var existing = repository.findIdempotentResult(ownerId, CREATE_OPERATION, idempotencyKey);
@@ -47,8 +59,9 @@ public class PrivateTaskService {
 
         Instant now = clock.instant();
         TaskDeadline.validate(dueAt, now);
+        now=now.truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         PrivateTask task = new PrivateTask(UUID.randomUUID().toString(), ownerId, title.trim(),
-                normalize(requirement), dueAt, 0, ExecutionStatus.NOT_STARTED,
+                normalize(requirement), dueAt, value, statusFor(value),
                 source == null ? TaskSource.MANUAL : source, 0, now, now);
         try {
             repository.insert(task);
@@ -59,7 +72,8 @@ public class PrivateTaskService {
             return get(ownerId, resultId);
         }
         auditLog.record(ownerId, "CREATED", "PRIVATE_TASK", task.id());
-        return task;
+        ledger.record(false,task.id(),ownerId,ownerId,"MANUAL",mode,0,value);
+        return mode.equals("MANUAL")?task:get(ownerId,task.id());
     }
 
     public List<PrivateTask> list(String ownerId, String keyword, ExecutionStatus status,
@@ -81,6 +95,9 @@ public class PrivateTaskService {
         String nextRequirement = requirementProvided ? normalize(requirement) : current.requirement();
         Instant nextDueAt = dueAtProvided ? dueAt : current.dueAt();
         validateContent(nextTitle, nextRequirement);
+        if(current.version()!=expectedVersion) throw conflict();
+        if(current.title().equals(nextTitle.trim()) && java.util.Objects.equals(nextRequirement,current.requirement())
+                && java.util.Objects.equals(nextDueAt,current.dueAt())) return current;
         if (!java.util.Objects.equals(nextDueAt, current.dueAt())) {
             TaskDeadline.validate(nextDueAt, clock.instant());
         }
@@ -91,24 +108,46 @@ public class PrivateTaskService {
         return get(ownerId, taskId);
     }
 
+    // Suggestions edit content only. A progress update must not invalidate a reviewed deadline.
     @Transactional
-    public PrivateTask restoreProgress(String ownerId,String taskId,long expectedVersion) {
-        if (get(ownerId,taskId).status()!=ExecutionStatus.COMPLETED) throw conflict();
-        return updateProgress(ownerId,taskId,expectedVersion,repository.resumePercent(taskId,ownerId));
+    public PrivateTask applySuggestion(String owner,String id,long base,String title,String requirement,
+                                       boolean hasRequirement,Instant due,boolean hasDue) {
+        PrivateTask task=get(owner,id);
+        if(base<task.lastEditVersion() || base>task.version()) throw conflict();
+        return update(owner,id,task.version(),title,requirement,hasRequirement,due,hasDue);
+    }
+
+    private static ExecutionStatus statusFor(int percent) {
+        return percent==0 ? ExecutionStatus.NOT_STARTED : percent==100 ? ExecutionStatus.COMPLETED : ExecutionStatus.IN_PROGRESS;
     }
 
     @Transactional
-    public PrivateTask updateProgress(String ownerId, String taskId, long expectedVersion, int progressPercent) {
-        if (progressPercent < 0 || progressPercent > 100) {
-            throw new TaskException("TASK-PROGRESS-INVALID", HttpStatus.BAD_REQUEST, "进度必须在 0 到 100 之间");
+    public PrivateTask progress(String owner,String id,long version,String requested,Integer percent,boolean restore,boolean confirmed) {
+        ledger.lockPrivate(id,owner);
+        var current=get(owner,id);
+        if(current.version()!=version) throw conflict();
+        String mode=requested==null?current.progressMode():requested;
+        if(restore){
+            if(current.status()!=ExecutionStatus.COMPLETED || requested!=null || percent!=null) throw conflict();
+            percent=mode.equals("SIMPLE")?0:repository.resumePercent(id,owner);
         }
-        get(ownerId, taskId);
-        ExecutionStatus status = progressPercent == 0 ? ExecutionStatus.NOT_STARTED
-                : progressPercent == 100 ? ExecutionStatus.COMPLETED : ExecutionStatus.IN_PROGRESS;
-        if (!repository.updateProgress(taskId, ownerId, expectedVersion, progressPercent, status, clock.instant())) {
-            throw conflict();
+        if("STEPS".equals(mode)){
+            if(requested==null || percent!=null) throw new TaskException("PROGRESS-AUTO",HttpStatus.CONFLICT,"请通过勾选子任务更新进度");
+            percent=ledger.counts(false,id,owner).percent();
+        } else {
+            if(percent==null) throw new TaskException("PROGRESS-INPUT",HttpStatus.BAD_REQUEST,"请填写进度");
+            ledger.check(false,id,owner,mode,percent,confirmed);
         }
-        return get(ownerId, taskId);
+        if(percent==current.progressPercent() && mode.equals(current.progressMode())) return current;
+        if(!repository.updateProgress(id,owner,version,percent,statusFor(percent),clock.instant())) throw conflict();
+        ledger.record(false,id,owner,owner,current.progressMode(),mode,current.progressPercent(),percent);
+        return get(owner,id);
+    }
+
+    @Transactional
+    public void syncSteps(String owner,String id){
+        var task=get(owner,id);
+        if("STEPS".equals(task.progressMode())) progress(owner,id,task.version(),"STEPS",null,false,false);
     }
 
     @Transactional
@@ -127,12 +166,12 @@ public class PrivateTaskService {
         for (PrivateTask task : repository.findOwned(userId, keyword, status, dueFrom, dueTo)) {
             result.add(new MyTaskView(task.id(), "PRIVATE", task.title(), task.requirement(), task.dueAt(),
                     task.status(), task.progressPercent(), null, null, task.version(), task.createdAt(),
-                    deadlineState(task.dueAt(), task.status())));
+                    deadlineState(task.dueAt(), task.status()),null,null,null,task.progressMode(),task.lastEditVersion()));
         }
         for (PrivateTaskRepository.MyTaskItem task : repository.findAssignedShared(userId, keyword, status, dueFrom, dueTo)) {
             result.add(new MyTaskView(task.id(), task.source(), task.title(), task.requirement(), task.dueAt(),
                     task.status(), task.progressPercent(), task.spaceId(), task.spaceName(), null, task.createdAt(),
-                    deadlineState(task.dueAt(), task.status())));
+                    deadlineState(task.dueAt(), task.status()),null,null,null,task.progressMode(),null));
         }
         result.sort(Comparator.comparing(MyTaskView::dueAt, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(MyTaskView::createdAt).thenComparing(MyTaskView::id));
@@ -176,10 +215,10 @@ public class PrivateTaskService {
     public record MyTaskView(String id, String source, String title, String requirement, Instant dueAt,
                              ExecutionStatus status, Integer progressPercent, String spaceId, String spaceName,
                              Long version, Instant createdAt, String deadlineState,
-                             Long personalVersion,Integer teamSize,Integer teamDone) {
+                             Long personalVersion,Integer teamSize,Integer teamDone,String progressMode,Long lastEditVersion) {
         public MyTaskView(String id,String source,String title,String requirement,Instant dueAt,ExecutionStatus status,
                           Integer progress,String space,String name,Long version,Instant created,String deadline) {
-            this(id,source,title,requirement,dueAt,status,progress,space,name,version,created,deadline,null,null,null);
+            this(id,source,title,requirement,dueAt,status,progress,space,name,version,created,deadline,null,null,null,"MANUAL",null);
         }
     }
 }

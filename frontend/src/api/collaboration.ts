@@ -8,13 +8,13 @@ export type ExecutionStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED'
 
 export interface Impact { name: string; memberCount: number; taskCount: number; unfinishedCount: number }
 export type TransferAction = 'REQUEST' | 'ACCEPT' | 'REJECT' | 'CANCEL'
-export type Progress = ExecutionStatus | number | 'RESTORE'
+export type Progress = ExecutionStatus | import('./privateTasks').ProgressChange
 export interface Space { deputy?: boolean; adminId: string; creatorName?: string; archivedAt?: string; transferTarget?: string; id: string; creatorId: string; name: string; description?: string; status: SpaceStatus; version: number; createdAt: string; updatedAt: string }
 export interface SpaceMember { deputy?: boolean; id: string; spaceId: string; userId: string; username: string; role: SpaceRole; joinedAt: string }
 export interface SpaceDetails { space: Space; members: SpaceMember[] }
 export interface Invitation { id: string; spaceId: string; spaceName: string; inviteeId:string; inviteeUsername: string; message?: string; status: string; createdAt: string }
 export interface SharedTask { lastEditVersion?: number; id: string; creatorId: string; spaceId: string; title: string; requirement?: string; dueAt?: string; executionMode: ExecutionMode; overallStatus: ExecutionStatus; version: number; createdAt: string; updatedAt: string }
-export interface TaskExecutor { workload?: number; suspended?: boolean; progressPercent: number | null; taskId: string; userId: string; username: string; status: ExecutionStatus; version: number }
+export interface TaskExecutor { progressMode?:import('./privateTasks').ProgressMode; workload?: number; suspended?: boolean; progressPercent: number | null; taskId: string; userId: string; username: string; status: ExecutionStatus; version: number }
 export interface TaskDetails { averageProgress: number | null; task: SharedTask; executors: TaskExecutor[]; deadlineDisplayState: 'NONE' | 'OVERDUE' | 'DUE_SOON' | 'NORMAL' }
 export interface TaskComment { replyTo?: string; id: string; authorId: string; authorUsername: string; content: string; createdAt: string }
 export interface TaskChange { id: string; operatorUsername: string; changeType: string; beforeJson?: string; afterJson?: string; createdAt: string }
@@ -53,7 +53,7 @@ export const createTask = (input: { spaceId: string; title: string; requirement?
 export const updateTask = (task: SharedTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<TaskDetails>(`/api/v1/tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version), 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const deleteTask = (task: SharedTask) => request<void>(`/api/v1/tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })
 export const replaceExecutors = (task: SharedTask, executorIds: string[], reason: string,executionMode?:ExecutionMode,workloads?:Record<string,number>) => request<TaskDetails>(`/api/v1/tasks/${task.id}/executors`, { method: 'PUT', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ executorIds, reason,executionMode,workloads }) })
-export const updateOwnStatus = (task: SharedTask, status: Progress, personalVersion?: number) => request<TaskDetails>(`/api/v1/tasks/${task.id}/execution-status`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ personalVersion, ...(typeof status === 'number' ? { progressPercent: status } : status === 'RESTORE' ? { restore: true } : { status }) }) })
+export const updateOwnStatus = (task: SharedTask, status: Progress, personalVersion?: number) => request<TaskDetails>(`/api/v1/tasks/${task.id}/execution-status`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ personalVersion, ...(typeof status === 'object' ? status : typeof status === 'number' ? { progressPercent: status } : status === 'RESTORE' ? { restore: true } : { status }) }) })
 export const listComments = (taskId: string) => request<TaskComment[]>(`/api/v1/tasks/${taskId}/comments`)
 export const addComment = (taskId: string, content: string, replyTo?: string) => request<TaskComment>(`/api/v1/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ content, replyTo }) })
 export const listChanges = (taskId: string) => request<TaskChange[]>(`/api/v1/tasks/${taskId}/changes`)

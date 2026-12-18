@@ -5,6 +5,7 @@ import com.aicm.account.api.AccountPrincipal;
 import com.aicm.shared.api.ApiResponse;
 import com.aicm.shared.trace.TraceContext;
 import com.aicm.task.application.PrivateTaskService;
+import com.aicm.task.application.ProgressLedger;
 import com.aicm.task.domain.ExecutionStatus;
 import com.aicm.task.domain.TaskSource;
 import com.aicm.task.infrastructure.TaskPageQuery;
@@ -50,7 +51,7 @@ public class PrivateTaskController {
                           @RequestHeader("Idempotency-Key") String key,
                           @Valid @RequestBody CreatePrivateTaskRequest request) {
         return ok(service.create(user.id(), key, request.title(), request.requirement(),
-                SharedTaskController.parseDueAt(request.dueAt()), TaskSource.MANUAL));
+                SharedTaskController.parseDueAt(request.dueAt()), TaskSource.MANUAL,request.progressMode(),ProgressLedger.integer(request.progressPercent())));
     }
 
     @GetMapping("/private-tasks")
@@ -67,23 +68,23 @@ public class PrivateTaskController {
         return ok(service.get(user.id(), taskId));
     }
 
+    @org.springframework.transaction.annotation.Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     @PatchMapping("/private-tasks/{taskId}")
     ApiResponse<?> update(@AuthenticationPrincipal AccountPrincipal user, @PathVariable String taskId,
                           @RequestHeader("If-Match") long version,
                           @Valid @RequestBody UpdatePrivateTaskRequest request) {
-        return ok(service.update(user.id(), taskId, version, request.title(), request.requirement(),
+        var saved=service.update(user.id(), taskId, version, request.title(), request.requirement(),
                 request.clearRequirement() || request.requirement() != null,
-                SharedTaskController.parseDueAt(request.dueAt()), request.clearDueAt() || request.dueAt() != null));
+                SharedTaskController.parseDueAt(request.dueAt()), request.clearDueAt() || request.dueAt() != null);
+        if(request.progressPercent()==null && request.progressMode()==null) return ok(saved);
+        return ok(service.progress(user.id(),taskId,saved.version(),request.progressMode(),ProgressLedger.integer(request.progressPercent()),false,request.confirmIncomplete()));
     }
 
     @PatchMapping("/private-tasks/{taskId}/progress")
     ApiResponse<?> progress(@AuthenticationPrincipal AccountPrincipal user, @PathVariable String taskId,
                             @RequestHeader("If-Match") long version,
                             @Valid @RequestBody UpdateProgressRequest request) {
-        if (request.restore() == (request.progressPercent()!=null))
-            throw new com.aicm.task.application.TaskException("TASK-PROGRESS-INVALID",HttpStatus.BAD_REQUEST,"请选择设置进度或恢复进度");
-        return ok(request.restore() ? service.restoreProgress(user.id(),taskId,version)
-                : service.updateProgress(user.id(), taskId, version, request.progressPercent()));
+        return ok(service.progress(user.id(),taskId,version,request.progressMode(),ProgressLedger.integer(request.progressPercent()),request.restore(),request.confirmIncomplete()));
     }
 
     @DeleteMapping("/private-tasks/{taskId}")
@@ -148,9 +149,9 @@ public class PrivateTaskController {
     }
 
     public record CreatePrivateTaskRequest(@NotBlank @Size(max = 100) String title,
-                                           @Size(max = 2000) String requirement, String dueAt) { }
+                                           @Size(max = 2000) String requirement, String dueAt,String progressMode,java.math.BigDecimal progressPercent) { }
     public record UpdatePrivateTaskRequest(@Size(max = 100) String title,
                                            @Size(max = 2000) String requirement,
-                                           boolean clearRequirement, String dueAt, boolean clearDueAt) { }
-    public record UpdateProgressRequest(@Min(0) @Max(100) Integer progressPercent, boolean restore) { }
+                                           boolean clearRequirement, String dueAt, boolean clearDueAt,String progressMode,java.math.BigDecimal progressPercent,boolean confirmIncomplete) { }
+    public record UpdateProgressRequest(java.math.BigDecimal progressPercent, boolean restore,String progressMode,boolean confirmIncomplete) { }
 }

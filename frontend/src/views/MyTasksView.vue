@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ProgressEditor from '../components/ProgressEditor.vue'
+import { confirmProgress, progressInput } from './progress'
+import type { ProgressMode, ProgressChange } from '../api/privateTasks'
 import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, watch, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
@@ -13,6 +16,13 @@ import { confirmAction } from './confirmAction'
 import { agendaGroups, matchesView, views, type TaskView } from '../domain/taskFilters'
 const account = useAccountStore()
 const tasks = usePrivateTasksStore()
+const modeDraft=ref<ProgressMode>('MANUAL')
+const percentDraft=ref(0)
+function progressChanged(){
+  const item=editing.value
+  return modeDraft.value!==(item?.progressMode??'MANUAL') ||
+    (modeDraft.value!=='STEPS' && percentDraft.value!==(item?.progressPercent??0))
+}
 const showCreate = ref(false)
 const deadlineError = ref('')
 watch(showCreate, () => { deadlineError.value = '' })
@@ -117,17 +127,22 @@ function dueSoon() {
   reset()
   showSoon.value = true
 }
-async function setProgress(task: MyTask, value: number | 'RESTORE') {
+async function setProgress(task: MyTask, input:ProgressChange) {
   if (tasks.loading) return
+  let value
+  try { value=await confirmProgress(input,task.id,task.source==='SHARED',account.account?.id) }
+  catch {tasks.error='暂时无法核对子任务，请重试。';return}
+  if(value===null) return
+  const completed=input===100 || (typeof input==='object' && input.progressPercent===100)
   await perform(
     async () => {
       if (task.source === 'PRIVATE') await tasks.progress(task, value)
       else await tasks.sharedProgress(task, value, account.account!.id)
-      if (!tasks.error && value === 100) undo.value = task
+      if (!tasks.error && completed && task.progressPercent!==100 && (typeof input!=='object' || !input.progressMode || input.progressMode===task.progressMode)) undo.value = task
     },
     task.title +
       ' · ' +
-      (typeof value === 'number' ? '进度已更新至 ' + value + '%' : '已恢复完成前的进度'),
+      (typeof value === 'number' ? '进度已更新至 ' + value + '%' : value==='RESTORE'?'已恢复完成前的进度':'我的进度已更新'),
   )
 }
 function dismissUndo() {
@@ -185,7 +200,7 @@ function chooseView(id: TaskView) {
 let timer: number
 function changed() {
   const item = editing.value
-  return form.title !== (item?.title || '') || form.requirement !== (item?.requirement || '') ||
+  return progressChanged() || form.title !== (item?.title || '') || form.requirement !== (item?.requirement || '') ||
     form.dueAt !== (item ? localMinute(item.dueAt) : '')
 }
 async function closeEditor(){
@@ -254,6 +269,8 @@ async function perform(action: () => Promise<void>, success: string) {
 }
 
 function resetForm() {
+  modeDraft.value='MANUAL'
+  percentDraft.value=0
   form.title = ''
   form.requirement = ''
   form.dueAt = ''
@@ -266,6 +283,8 @@ function openCreate() {
 function openEdit(task: MyTask) {
   menu.value = ''
   editing.value = task
+  modeDraft.value=task.progressMode??'MANUAL'
+  percentDraft.value=task.progressPercent??0
   form.title = task.title
   form.requirement = task.requirement || ''
   form.dueAt = localMinute(task.dueAt)
@@ -279,7 +298,15 @@ function localMinute(date?: string | null) {
     : ''
 }
 async function submit() {
-  if (!form.title) return
+  if (!form.title || tasks.loading) return
+  let update=progressInput(modeDraft.value,percentDraft.value)
+  if(editing.value && progressChanged()){
+    try {
+      const confirmed=await confirmProgress(update,editing.value.id)
+      if(confirmed===null) return
+      if(typeof confirmed==='object') update=confirmed
+    }catch{deadlineError.value='暂时无法核对子任务，请重试。';return}
+  }
   deadlineError.value = ''
   await perform(
     async () => {
@@ -292,16 +319,18 @@ async function submit() {
       }
       if (editing.value)
         await tasks.update(editing.value, {
+          ...(progressChanged()?update:{}),
           title: form.title,
           requirement: form.requirement,
           clearRequirement: !form.requirement,
           dueAt,
           clearDueAt: !form.dueAt,
         })
-      else await tasks.create({ title: form.title, requirement: form.requirement || undefined, dueAt })
+      else await tasks.create({ ...update, title: form.title, requirement: form.requirement || undefined, dueAt })
       if (!editing.value) {
         reset()
-        if (page.value > 1) void changePage(1)
+        clearTimeout(delay)
+        await changePage(1)
       }
       showCreate.value = false
       resetForm()
@@ -446,8 +475,8 @@ function dateLabel(value?: string) {
               {{ group.label }}<small>{{ pages > 1 ? '本页 ' : '' }}{{ group.rows.length }} 项</small>
             </h2>
             <article v-for="task in group.rows" :key="`${task.source}-${task.id}`" class="my-task-row">
-              <label class="done-check" :title="task.status === 'COMPLETED' ? '恢复原进度' : '标记完成'">
-                <input type="checkbox" :checked="task.status === 'COMPLETED'" :disabled="tasks.loading"
+              <label class="done-check" :title="task.progressMode==='STEPS'?'由子任务自动计算':task.status === 'COMPLETED' ? '恢复原进度' : '标记完成'">
+                <input type="checkbox" :checked="task.status === 'COMPLETED'" :disabled="tasks.loading || task.progressMode==='STEPS'"
                   :aria-label="(task.status === 'COMPLETED' ? '恢复原进度 ' : '完成 ') + task.title"
                   @change="toggleDone(task, $event.target as HTMLInputElement)" />
               </label>
@@ -475,7 +504,8 @@ function dateLabel(value?: string) {
                   </span>
                 </footer>
               </div>
-              <ProgressSlider :value="task.progressPercent" :label="task.title + '进度'"
+              <ProgressSlider :task-id="task.id" :user="account.account?.id" :shared="task.source==='SHARED'"
+                :mode="task.progressMode" :version="task.personalVersion??task.version" :value="task.progressPercent" :label="task.title + '进度'"
                 :disabled="tasks.loading" @save="setProgress(task, $event)">
                 {{ task.source === 'SHARED' ? '我的进度' : statusLabels[task.status] }}
               </ProgressSlider>
@@ -491,7 +521,7 @@ function dateLabel(value?: string) {
               <RouterLink v-else class="open-shared" :aria-label="'查看分工 ' + task.title"
                 :to="{ path: '/collaboration', query: { space: task.spaceId, task: task.id } }">查看分工</RouterLink>
               <div v-if="task.source === 'PRIVATE' && expanded === task.id" class="task-extra">
-                <TaskSteps :task-id="task.id" :progress="task.progressPercent" :locked="tasks.loading"
+                <TaskSteps :task-id="task.id" :mode="task.progressMode" @changed="task.progressMode==='STEPS' && tasks.refreshAfterSave()" :progress="task.progressPercent" :locked="tasks.loading"
                   @apply="setProgress(task,$event)" />
                 <p>{{ task.requirement || '没有补充要求。' }}</p>
                 <button @click="openEdit(task)">编辑事项</button>
@@ -532,6 +562,7 @@ function dateLabel(value?: string) {
               placeholder="补充交付标准、资料或注意事项"
             ></textarea></label
           ><label>截止时间<input v-model="form.dueAt" type="datetime-local" @input="deadlineError = ''" /></label>
+          <ProgressEditor v-model:mode="modeDraft" v-model:percent="percentDraft" :task-id="editing?.id"/>
           <footer>
             <button class="ghost-button" type="button" @click="closeEditor">取消</button
             ><button class="primary-button" :disabled="tasks.loading || !form.title">

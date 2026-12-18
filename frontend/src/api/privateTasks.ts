@@ -5,7 +5,16 @@ import { csrfHeaders } from './csrf'
 export type TaskSource = 'PRIVATE' | 'SHARED'
 export type DeadlineState = 'COMPLETED' | 'NO_DEADLINE' | 'OVERDUE' | 'DUE_SOON' | 'ACTIVE'
 
+export type ProgressMode = 'MANUAL' | 'SIMPLE' | 'STEPS'
+export interface ProgressInput { progressMode?:ProgressMode; progressPercent?:number; confirmIncomplete?:boolean }
+export type ProgressChange = number | 'RESTORE' | ProgressInput
+export interface ProgressEvent {
+  oldMode:ProgressMode; newMode:ProgressMode; oldPercent:number|null; newPercent:number|null; at:string; byMe:boolean
+}
+export const progressHistory = (shared:boolean,id:string) =>
+  request<ProgressEvent[]>('/api/v1/'+(shared?'tasks':'private-tasks')+'/'+id+'/steps/history')
 export interface PrivateTask {
+  progressMode?: ProgressMode
   id: string
   ownerId: string
   title: string
@@ -20,6 +29,8 @@ export interface PrivateTask {
 }
 
 export interface MyTask {
+  lastEditVersion?:number
+  progressMode?: ProgressMode
   id: string
   source: TaskSource
   title: string
@@ -91,9 +102,9 @@ export const taskPage = (input: TaskQuery, poll = false) =>
   })
 export const privateDetail = (id: string) =>
   request<PrivateTask>('/api/v1/private-tasks/' + encodeURIComponent(id))
-export const createPrivateTask = (input: { title: string; requirement?: string; dueAt?: string }) => request<PrivateTask>('/api/v1/private-tasks', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(input) })
-export const updatePrivateTask = (task: MyTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(input) })
-export const updatePrivateProgress = (task: MyTask, progressPercent: number | 'RESTORE') => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(progressPercent === 'RESTORE' ? { restore: true } : { progressPercent }) })
+export const createPrivateTask = (input: ProgressInput & { title: string; requirement?: string; dueAt?: string }) => request<PrivateTask>('/api/v1/private-tasks', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(input) })
+export const updatePrivateTask = (task: MyTask, input: ProgressInput & { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(input) })
+export const updatePrivateProgress = (task: MyTask, progressPercent: ProgressChange) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(typeof progressPercent === 'object' ? progressPercent : progressPercent === 'RESTORE' ? { restore: true } : { progressPercent }) })
 export const deletePrivateTask = (task: MyTask) => request<void>(`/api/v1/private-tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })
 
 export const setStar = (id:string,enabled:boolean) => request<boolean>('/api/v1/my-tasks/'+id+'/star',
