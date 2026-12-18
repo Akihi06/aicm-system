@@ -1,103 +1,80 @@
-# AI 协同事项管理系统（AICM）
+# AICM · AI 协同事项管理系统
 
-[公网登录](https://aicm-campus.onrender.com/account) · [本地启动](#本地启动) · [课程交付源码](https://github.com/Akihi06/aicm-system/tree/v1.0.0) · [设计与版本说明](docs/baseline/README.md)
+今天傍晚要选出 12 张参展照片，周五交海报，周六交作品说明。群里又发来一句「海报延期两天」。在 AICM 里，你可以让 AI 把群通知拆成待办，只改海报的截止时间，再看看小组还差谁的照片。
 
-AICM 用于管理个人待办和小组分工。用户可以粘贴通知或上传截图，核对 AI 提取的事项、截止时间和执行人，确认后再保存。共享空间支持分配任务、拆分步骤、记录个人进度和查看变更历史。系统还提供日历、提醒、举报与申诉复核。
+**[在线体验](https://aicm-campus.onrender.com/account)** · [试一条群通知](#试一条群通知) · [本地运行](docs/DEVELOPMENT.md#本地启动) · [开发指南](docs/DEVELOPMENT.md)
 
-## 访问与版本
+![林溪的「我的事项」以四川大学校园为背景，今天要完成小组选片，接下来要交海报和作品说明](docs/screenshots/agenda.png)
 
-| 用途 | 入口 | 数据与服务 |
-| --- | --- | --- |
-| 公网体验 | [登录或注册](https://aicm-campus.onrender.com/account) | Render、TiDB Cloud、DeepSeek，按站点配置启用邮件 |
-| 本地开发 | [Vite](http://localhost:5173) 或 [Docker Compose](http://localhost:8080) | 独立 MySQL 数据库，可接入 Ollama 和测试邮箱服务 |
+*「冬日江安」校园摄影展 · 截图取自 AICM 前端，账号、事项和 AI 建议均为虚构示例。时间均为北京时间。*
 
-两套环境的账号和事项互相独立。公网智能录入会将提交的内容发给云端模型，请使用脱敏的文字和截图。只体验普通事项时，无需使用 AI。
+<details>
+<summary>查看手机上的「我的事项」</summary>
 
-- `main` 是默认开发分支。课程交付标签 `v1.0.0` 指向提交 [`efca4ae`](https://github.com/Akihi06/aicm-system/commit/efca4aeaa012e3bff54e5402b9493585f67fd0a4)，包含 Flyway V1 至 V20。
-- `feat/aicm-cloud` 是 [Render 配置](render.yaml)指定的发布分支。更新 `main` 不会自动发布到公网。部署参数见[云端部署说明](deploy/cloud.md)。
+<p align="center">
+  <img src="docs/screenshots/mobile.png" width="350" alt="手机宽度下的事项清单，林溪的选片进度为 80%，下方是两项私人待办">
+</p>
 
-## 技术基线
+</details>
 
-- 前端：Vue 3、TypeScript、Vite、Pinia、Vue Router、Vitest
-- 后端：Java 17、Spring Boot 3、MyBatis、Flyway、Maven
-- 数据库：本地使用 MySQL 8，公网使用 TiDB Cloud
-- AI：本地使用 Ollama，默认模型 `qwen3-vl:4b-instruct-q4_K_M`，公网使用 DeepSeek
-- 部署：本地使用 Nginx 和 Docker Compose，公网使用根目录 Dockerfile 打包前后端
+## 海报延期了，作品说明呢？
 
-## 仓库结构
+林溪收到的第一条通知里有两件事。海报要在 **12 月 18 日 20:00** 前导出为 PDF，作品说明要在 **12 月 19 日 12:00** 前交，每张照片限 50 字。她把通知粘贴到「智能录入」，对照原文逐条核对，再把两条草稿存为私人事项。
 
-```text
-.
-├── frontend/                 # AICM-1 Web 客户端
-├── backend/                  # AICM-2 至 AICM-8 模块化单体
-├── deploy/nginx/             # 统一 Web 入口和反向代理
-├── docs/baseline/            # 文档基线说明
-├── docs/architecture/        # 设计到代码的映射和架构决策
-├── docs/openapi/             # 可执行接口契约
-├── scripts/                  # 本地校验脚本
-└── compose.yaml              # 演示环境编排入口
-```
+<details>
+<summary>查看一条群通知拆出的两条草稿</summary>
 
-## 团队分工
+![左侧是原始通知，右侧的海报草稿保留文件命名要求，作品说明草稿保留字数限制。两条均需确认后才会创建](docs/screenshots/draft.png)
 
-团队采用“业务域纵向负责 + 交叉评审”的协作方式。每位成员对自己负责的功能闭环负责，包括 OpenAPI 契约、数据库迁移、后端实现、前端页面、自动化测试和对应文档，不按前端、后端简单切割。
+</details>
 
-| 成员 | 主责业务与模块 | 工程职责 |
-| --- | --- | --- |
-| 成员 A | 账号与会话（AICM-2）；私人事项及“我的事项”（AICM-3）；平台治理、举报与申诉复核（AICM-6） | 负责公共基础与工程集成（AICM-8）、治理审计、版本整合、CI 与最终验收；维护总体架构和跨模块契约 |
-| 成员 B | 共享空间、成员与权限管理（AICM-4）；共享事项、成员分工和执行状态（AICM-3） | 负责共享协作相关通知（AICM-7）、并发与一致性规则，以及所属功能的全栈实现和测试 |
-| 成员 C | AI 智能录入与更新（AICM-5）；Ollama 与本地模型适配 | 负责模型输出校验、用户确认、AI 降级与安全边界，以及所属功能的全栈实现和测试 |
+后来，筹备组只给海报延期。林溪在「更新已有事项」里选中「提交摄影展海报」，粘贴补充通知。右侧列出了原时间、建议时间和通知原文中的依据。
 
-Web 客户端（AICM-1）不设单独负责人，各成员维护自己业务域的页面、状态与 API 调用；公共组件或全局交互由成员 A牵头，涉及三人模块时共同评审。数据与公共基础（AICM-8）由成员 A维护规范，各成员只为自己的功能提交版本化迁移。
+![海报原定 12 月 18 日晚 8 点提交，修改建议为 12 月 20 日晚 8 点，林溪只勾选了截止时间](docs/screenshots/update.png)
 
-### 协作规则
+点击「保存选中项」后，海报改到 **20 日晚 8 点**。作品说明仍在 **19 日中午** 截止，现在得先写说明了。
 
-1. 开发顺序统一为：更新 OpenAPI → 编写数据库迁移 → 实现领域与应用服务 → 接入页面 → 补齐测试。
-2. 一个功能由一名主责成员完成纵向闭环，跨模块改动先在 issue 中确认接口和数据边界。
-3. Pull Request 采用循环评审：成员 A的改动由成员 B评审，成员 B的改动由成员 C评审，成员 C的改动由成员 A评审。
-4. 涉及权限、通知对象、AI 写入、治理处置或数据库结构的改动，至少由另一名成员复核，并通过全部 CI 后才能合并。
-5. 每个里程碑由三人共同执行需求追踪、端到端演示和回归验收，主责分工不替代共同质量责任。
+<details>
+<summary>在截止日历里查看调整后的安排</summary>
 
-## 本地启动
+![截止日历中 19 日和 20 日各有一项，选中 20 日后，下方只显示提交摄影展海报](docs/screenshots/calendar.png)
 
-### 分别运行前后端
+</details>
 
-准备 JDK 17、Maven 3.9+、Node.js `^22.18.0 || >=24.12.0`、pnpm 11.25.0 和 MySQL 8。创建空库 `aicm`（utf8mb4），给本地应用账号授予该库的建表、迁移和读写权限。请使用独立开发库，避免连接已有演示库或公网库。
+## 只有一人交齐照片，进度怎么到了 65%？
 
-在后端终端设置环境变量 `DB_USERNAME` 和 `DB_PASSWORD`。默认连接 `localhost:3306/aicm`，其他地址可通过 `DB_URL` 指定完整 JDBC URL。首次启动时 Flyway 自动建表。需要本地识别时，启动 Ollama，执行 `ollama pull qwen3-vl:4b-instruct-q4_K_M`，并设置 `OLLAMA_BASE_URL=http://localhost:11434`。
+12 张照片由三人分头选。林溪负责 6 张校园风景，陈宇负责 3 张人物，苏禾负责 3 张夜景。小组按张数把工作量权重设为 **2 ∶ 1 ∶ 1**。
 
-在仓库根目录打开两个终端，分别运行以下命令。
+<p align="center">
+  <img src="docs/screenshots/team.png" width="594" alt="选片事项详情。林溪完成 80%，陈宇完成 100%，苏禾尚未开始。团队加权进度 65%，完成 1 人">
+</p>
 
-```bash
-cd backend
-mvn spring-boot:run
-```
+陈宇已经交齐了人物照，林溪把自己的进度调到 80%，苏禾还没开始。林溪承担了一半工作，已经完成的部分占全组的 40%。加上陈宇负责的 25%，小组进度就是 **65%**。旁边的 **1 / 3 人完成** 则告诉组长，还有两个人没交齐。
 
-```bash
-cd frontend
-pnpm install --frozen-lockfile
-pnpm dev
-```
+## 布展换人负责，原来的分工怎么办？
 
-打开 [http://localhost:5173](http://localhost:5173)，注册本地账号。Vite 将 `/api` 请求代理至后端的 8080 端口。
+林溪接下来要赶海报，想请陈宇接手布展。她在「空间设置」里发起管理权转让。陈宇打开「校园摄影展」，可以先看选片、打样和布展的进度，再决定是否接任。
 
-### 使用 Docker Compose
+![陈宇在共享空间看到管理权转让邀请，可接受或拒绝。下方保留选片、打样和布展三项任务](docs/screenshots/handover.png)
 
-安装 Docker 和 Compose。在新克隆的仓库根目录将 `.env.example` 复制为 `.env`，填写独立的 `MYSQL_PASSWORD` 和 `MYSQL_ROOT_PASSWORD`，再执行以下命令。
+**陈宇接受前，林溪仍是空间管理员。** 接受后，陈宇在原空间管理成员和事项，林溪成为普通成员，继续完成自己的分工。
 
-```bash
-docker compose up --build
-```
+## 试一条群通知
 
-打开 [http://localhost:8080](http://localhost:8080)。Nginx 统一提供页面和 API 入口。MySQL 和 Ollama 只连接内部网络，空的 Ollama 卷没有模型。需要本地 AI 时，可选用上面的分开启动方式，或预先为容器准备模型卷。默认编排未配置邮件服务。
+1. [登录或注册](https://aicm-campus.onrender.com/account)，打开「智能录入」中的「从通知创建」。可以粘贴文字，也可以上传通知截图。
+2. 试试下面这条消息。把「原消息日期」设为今天，点击「生成待确认草稿」。
 
-## 质量检查
+   > 明天下午 6 点前选出 12 张参展照片，每张标注拍摄地点。后天中午 12 点前交海报，文件请导出为 PDF。
 
-```bash
-./scripts/verify-structure.sh
-(cd backend && mvn verify)
-(cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test:unit && pnpm build)
-```
+3. 核对两件事的截止时间和要求。只想体验的话，可以删除草稿。确认创建后，再到「我的事项」查看日历或调整进度。
 
-实现业务功能前，应先更新 `docs/openapi/openapi.yaml`，并检查 `docs/architecture/design-alignment.md` 中的设计约束。
+公网识别会把提交的文字或截图、原消息日期发给 DeepSeek。更新已有事项时，还会发送目标事项的标题、要求和截止时间。请使用脱敏内容。需要在本机处理时，可按[本地启动说明](docs/DEVELOPMENT.md#本地启动)配置 Ollama。两套环境的账号与数据相互独立。
 
+## 开发与版本
+
+前端使用 Vue 3 和 TypeScript，后端使用 Java 17、Spring Boot 和 MyBatis。Flyway 管理数据库迁移，本地使用 MySQL，公网使用 TiDB Cloud。
+
+- [开发指南](docs/DEVELOPMENT.md) · [团队分工](docs/DEVELOPMENT.md#团队分工) · [架构设计](docs/architecture/design-alignment.md) · [接口契约](docs/openapi/openapi.yaml)
+- [课程交付源码 v1.0.0](https://github.com/Akihi06/aicm-system/tree/v1.0.0) · [设计与版本说明](docs/baseline/README.md) · [云端部署](deploy/cloud.md)
+
+首页校园影像来自[四川大学宣传部](https://xcb.scu.edu.cn/xczy/xyfj.htm)。
