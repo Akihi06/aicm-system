@@ -1,6 +1,6 @@
 # 概要设计与代码框架对照
 
-本文用于保证代码结构持续符合系统概要设计 V1.4。框架遵循浏览器与服务器结构、前后端分离、模块化单体、单库部署和本地 AI 推理边界。
+本文对照系统概要设计 V1.5 说明模块边界。系统采用浏览器与服务器结构、前后端分离和模块化单体。每个环境使用独立数据库，交付源码与设计文档的迁移版本差异见[设计基线](../baseline/README.md)。
 
 ## 技术栈对照
 
@@ -8,8 +8,8 @@
 | --- | --- |
 | Vue 3 + TypeScript + Vite | `frontend/` |
 | Java 17 + Spring Boot 3 + MyBatis | `backend/pom.xml` |
-| MySQL 8、UTF8MB4 | `compose.yaml` 与 Flyway 迁移 |
-| Ollama + qwen3-vl | `ai` 模块的网关接口与基础设施适配器 |
+| 本地 MySQL 8、公网 TiDB Cloud | `compose.yaml`、`application-cloud.yml` 与 Flyway 迁移 |
+| 本地 Ollama、公网 DeepSeek | `ai` 模块负责生成候选结果，由用户确认后写入 |
 | Nginx、Docker Compose、Git | `deploy/nginx/`、`compose.yaml`、Git 仓库 |
 
 ## 八个设计模块
