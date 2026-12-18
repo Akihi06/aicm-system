@@ -163,6 +163,41 @@ paths:
                 $ref: "#/components/schemas/CredentialChangeResponse"
         "401":
           $ref: "#/components/responses/AuthenticationError"
+  /accounts/registration/codes:
+    post:
+      operationId: sendRegistrationEmailCode
+      summary: 向注册时填写的邮箱发送绑定验证码
+      description: 无需登录，须携带 CSRF 令牌。验证码绑定本次注册的账号与邮箱，5 分钟内有效，仅可使用一次。发送验证码不会创建账号。
+      tags: [Account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email]
+              properties:
+                username: { type: string, pattern: '^[A-Za-z0-9_]{4,32}$' }
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        "200":
+          description: 已发出绑定验证码，响应不包含验证码
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, traceId]
+                properties:
+                  data:
+                    type: object
+                    required: [sent]
+                    properties:
+                      sent: { type: boolean, const: true }
+                  traceId: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { description: 邮件服务未配置、演示地址不受支持或验证码发送失败 }
+        "403": { description: CSRF 令牌缺失或无效 }
+        "429": { description: 发送过于频繁，请稍后重试 }
   /accounts/current/email:
     get: { operationId: getEmailBinding, summary: 查询本人绑定邮箱及邮件服务配置, tags: [Account], responses: { "200": { description: 仅显示脱敏地址 } } }
     put:
@@ -550,6 +585,17 @@ paths:
       operationId: addSharedStep
       summary: 提交 title（1 至 150 字），共享事项可指定 assignee 为执行人 ID，最多 100 条
       responses: { "200": { description: 返回更新后的列表 } }
+  /tasks/{taskId}/steps/history:
+    parameters: [ { $ref: "#/components/parameters/TaskId" } ]
+    get:
+      operationId: listSharedProgressHistory
+      summary: 当前空间成员查询本人在共享事项中的进度历史
+      description: 只返回本人记录。其他成员调整分工引起的本人进度变化，byMe 为 false。
+      tags: [Task]
+      responses:
+        "200": { $ref: "#/components/responses/ProgressHistory" }
+        "401": { $ref: "#/components/responses/AuthenticationError" }
+        "403": { description: 事项或空间不可用，或当前用户已不在空间中 }
   /tasks/{taskId}/steps/{id}:
     parameters:
       - { $ref: "#/components/parameters/TaskId" }
@@ -571,6 +617,16 @@ paths:
       operationId: addPrivateStep
       summary: 提交 title（1 至 150 字），共享事项可指定 assignee 为执行人 ID，最多 100 条
       responses: { "200": { description: 返回更新后的列表 } }
+  /private-tasks/{taskId}/steps/history:
+    parameters: [ { $ref: "#/components/parameters/TaskId" } ]
+    get:
+      operationId: listPrivateProgressHistory
+      summary: 查询本人私人事项的进度历史
+      tags: [Task]
+      responses:
+        "200": { $ref: "#/components/responses/ProgressHistory" }
+        "401": { $ref: "#/components/responses/AuthenticationError" }
+        "403": { description: 私人事项不存在或不属于当前用户 }
   /private-tasks/{taskId}/steps/{id}:
     parameters:
       - { $ref: "#/components/parameters/TaskId" }
@@ -712,6 +768,16 @@ components:
     ReportId: { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
     AppealId: { name: appealId, in: path, required: true, schema: { type: string, format: uuid } }
   schemas:
+    ProgressEvent:
+      type: object
+      required: [oldMode, newMode, at, byMe]
+      properties:
+        oldMode: { type: string, enum: [SIMPLE, MANUAL, STEPS] }
+        newMode: { type: string, enum: [SIMPLE, MANUAL, STEPS] }
+        oldPercent: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        newPercent: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        at: { type: string, format: date-time }
+        byMe: { type: boolean, description: 操作者是否为当前用户 }
     SpaceImpact:
       type: object
       required: [name, memberCount, taskCount, unfinishedCount]
@@ -889,6 +955,19 @@ components:
             type: object
             additionalProperties: true
   responses:
+    ProgressHistory:
+      description: 按事件编号降序返回最近 50 条以内的个人进度记录，无记录时 data 为空数组
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, traceId]
+            properties:
+              data:
+                type: array
+                maxItems: 50
+                items: { $ref: "#/components/schemas/ProgressEvent" }
+              traceId: { type: string }
     ValidationError:
       description: 请求字段校验失败
       content:

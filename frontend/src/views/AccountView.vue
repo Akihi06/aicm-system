@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RecoveryEmail from './RecoveryEmail.vue'
+import { validateEmailCode } from '../domain/emailCode'
 import { sendRegistrationCode, sendResetCode } from '../api/account'
 import { computed, onUnmounted, onMounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
@@ -360,6 +361,7 @@ function finishRecovery() {
             <label for="register-code">邮箱验证码</label>
             <div class="email-row">
               <input id="register-code" v-model.trim="registerCode" required maxlength="6"
+                     @invalid="validateEmailCode" @input="validateEmailCode"
                      pattern="[0-9]{6}" autocomplete="one-time-code" inputmode="numeric"
                      placeholder="6 位数字" :disabled="codeBusy || account.loading" />
               <button type="button" class="ghost-button"
@@ -492,6 +494,8 @@ function finishRecovery() {
               <input
                 id="email-code"
                 v-model.trim="emailCode"
+                @invalid="validateEmailCode"
+                @input="validateEmailCode"
                 required
                 maxlength="6"
                 pattern="[0-9]{6}"

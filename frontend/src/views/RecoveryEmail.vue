@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { validateEmailCode } from '../domain/emailCode'
 import { bindEmail, emailStatus, sendBindingCode, type EmailStatus } from '../api/account'
 
 const demoMailbox = import.meta.env.VITE_DEMO_MAILBOX
@@ -127,6 +128,8 @@ function editEmail() {
       <label
         >邮箱验证码<input
           v-model.trim="code"
+          @invalid="validateEmailCode"
+          @input="validateEmailCode"
           required
           inputmode="numeric"
           autocomplete="one-time-code"
