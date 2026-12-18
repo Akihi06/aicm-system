@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TaskSteps from '../components/TaskSteps.vue'
 import SuccessionPanel from '../components/SuccessionPanel.vue'
 import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, nextTick, onUnmounted, onMounted, reactive, ref } from 'vue'
@@ -32,6 +33,20 @@ const taskForm = reactive({
 const editTaskForm = reactive({ title: '', requirement: '', dueAt: '' })
 const executorReason = ref('重新分配执行人员')
 const replacementExecutors = ref<string[]>([])
+const stepsPanel=ref<InstanceType<typeof TaskSteps>>()
+const createWeights=ref<Record<string,number>>({})
+const editWeights=ref<Record<string,number>>({})
+const availablePeople=computed(()=>collaboration.selectedTask?.executors.filter(e=>!e.suspended &&
+  collaboration.current?.members.some(m=>m.userId===e.userId)) ?? [])
+function weights(ids:string[],values:Record<string,number>){
+  return Object.fromEntries(ids.map(id=>[id,ids.length===1?1:values[id]??1]))
+}
+function weighted(item:TaskDetails){
+  return item.executors.some(e=>(e.workload??1)!==(item.executors[0]?.workload??1))
+}
+function share(item:TaskDetails,weight:number){
+  return (weight*100/item.executors.reduce((sum,e)=>sum+(e.workload??1),0)).toFixed(1)+'%'
+}
 const tab = ref('事项列表')
 const query = ref(''),
   assignee = ref(''),
@@ -74,7 +89,7 @@ const editMode = ref<ExecutionMode>('SINGLE')
 const originalContent = ref(''),
   originalAssignment = ref('')
 function assignmentKey() {
-  return JSON.stringify([editMode.value, replacementExecutors.value, executorReason.value])
+  return JSON.stringify([editMode.value, replacementExecutors.value, executorReason.value,weights(replacementExecutors.value,editWeights.value)])
 }
 function dirty() {
   return (
@@ -221,7 +236,7 @@ function reInvite(inv: Invitation) {
 async function closeTask() {
   if (busy.value || !collaboration.selectedTask) return
   if (
-    dirty() &&
+    (dirty() || stepsPanel.value?.dirty()) &&
     !(await confirmAction('放弃未保存的修改？', '尚未保存的事项内容或分工会丢失。', '放弃修改'))
   )
     return
@@ -232,7 +247,7 @@ async function closeTask() {
   showTaskEditor.value = false
 }
 async function saveAssignment() {
-  await collaboration.replaceExecutors(replacementExecutors.value, executorReason.value, editMode.value)
+  await collaboration.replaceExecutors(replacementExecutors.value, executorReason.value, editMode.value, weights(replacementExecutors.value,editWeights.value))
   originalAssignment.value = assignmentKey()
   showTaskEditor.value = dirty()
 }
@@ -291,6 +306,7 @@ function clearContext() {
   sent.value = []
   activity.value = []
   showTaskEditor.value = false
+  createWeights.value={}
   taskForm.executorIds = []
   replacementExecutors.value = []
   executorReason.value = '重新分配执行人员'
@@ -416,6 +432,7 @@ async function closeModal() {
   if (collaboration.selectedTask) return
   if (busy.value) return
   if (modalChanged() && !await confirmAction('放弃本次编辑？','未提交的表单内容会丢失。','放弃编辑')) return
+  if(showTaskForm.value)createWeights.value={}
   if (showTaskForm.value) Object.assign(taskForm,{title:'',requirement:'',dueAt:'',executorIds:[],executionMode:'SINGLE'})
   if (showInviteForm.value) Object.assign(inviteForm,{inviteeAccount:'',message:''})
   showSpaceForm.value = showInviteForm.value = showTaskForm.value = false
@@ -515,6 +532,7 @@ async function initDetail() {
     .filter((id) => collaboration.current?.members.some((member) => member.userId === id))
   showTaskEditor.value = false
   await nextTick()
+  editWeights.value=Object.fromEntries(collaboration.selectedTask!.executors.map(e=>[e.userId,e.workload??1]))
   editMode.value = task.executionMode
   executorReason.value = '重新分配执行人员'
   originalContent.value = JSON.stringify(editTaskForm)
@@ -527,6 +545,7 @@ async function initDetail() {
 async function createTask() {
   await collaboration.createTask({
     ...taskForm,
+    workloads:weights(taskForm.executorIds,createWeights.value),
     dueAt: taskForm.dueAt ? new Date(taskForm.dueAt).toISOString() : undefined,
   })
   filterBy()
@@ -534,6 +553,7 @@ async function createTask() {
   taskForm.title = ''
   taskForm.requirement = ''
   taskForm.dueAt = ''
+  createWeights.value={}
   taskForm.executorIds = []
   showTaskForm.value = false
 }
@@ -937,7 +957,7 @@ function changeSnapshot(value?: string) {
                     statusLabels[item.task.overallStatus]
                   }}</span
                   >
-                  <small>{{ item.averageProgress == null ? '进度待填' : '平均 ' + item.averageProgress + '%' }}</small>
+                  <small>{{ item.averageProgress == null ? '进度待填' : (weighted(item)?'加权 ':'平均 ') + item.averageProgress + '%' }}</small>
                   <progress v-if="item.averageProgress != null" max="100" :value="item.averageProgress" aria-label="平均进度"></progress>
                   <small v-if="item.executors.length > 1"
                     >{{ item.executors.filter((e) => e.status === 'COMPLETED').length }} /
@@ -1052,7 +1072,8 @@ function changeSnapshot(value?: string) {
                 {{ collaboration.selectedTask.task.requirement || '暂无要求' }}
               </p>
               <div class="progress-summary">
-                <strong>平均进度 {{ collaboration.selectedTask.averageProgress == null ? '待填' : collaboration.selectedTask.averageProgress + '%' }}</strong>
+                <strong>{{ weighted(collaboration.selectedTask)?'加权进度':'平均进度' }} {{ collaboration.selectedTask.averageProgress == null ? '待填' : collaboration.selectedTask.averageProgress + '%' }}</strong>
+                <small v-if="weighted(collaboration.selectedTask)">各人进度乘以对应工作量，再除以总工作量。</small>
                 <span>{{ collaboration.selectedTask.executors.filter(e => e.status === 'COMPLETED').length }} / {{ collaboration.selectedTask.executors.length }} 人完成</span>
                 <progress v-if="collaboration.selectedTask.averageProgress != null" max="100"
                   :value="collaboration.selectedTask.averageProgress" aria-label="分工平均进度"></progress>
@@ -1062,7 +1083,8 @@ function changeSnapshot(value?: string) {
                 <div v-for="executor in collaboration.selectedTask.executors" :key="executor.userId">
                   <span class="member-avatar">{{ executor.username.slice(0, 1).toUpperCase() }}</span
                   ><span
-                    ><strong>{{ executor.username }}</strong
+                    ><strong>{{ executor.username }}</strong>
+                    <small v-if="weighted(collaboration.selectedTask)">工作量 {{ executor.workload }} · 占 {{ share(collaboration.selectedTask,executor.workload??1) }}</small
                     ><small>{{
                       !collaboration.current.members.some((m) => m.userId === executor.userId)
                         ? (executor.status === 'COMPLETED' ? '已离开 · 已完成' : '已离开 · 待改派')
@@ -1116,6 +1138,15 @@ function changeSnapshot(value?: string) {
                     }}</label
                   >
                 </fieldset>
+          <fieldset v-if="replacementExecutors.length>1" class="weights">
+            <legend>工作量权重</legend>
+            <small>默认为 1，填写 1 至 100 的整数。比如 3 和 1 分别占 75% 和 25%。</small>
+            <label v-for="id in replacementExecutors" :key="id">
+              <span>{{memberName(id)}}</span>
+              <input type="number" :aria-label="memberName(id)+' 工作量'" min="1" max="100" step="1" required
+                :value="editWeights[id]??1" @input="editWeights[id]=($event.target as HTMLInputElement).valueAsNumber" />
+            </label>
+          </fieldset>
                 <label>调整原因<input v-model.trim="executorReason" required maxlength="300" /></label
                 ><button
                   class="ghost-button"
@@ -1125,6 +1156,10 @@ function changeSnapshot(value?: string) {
                 </button>
               </form>
 
+              <TaskSteps ref="stepsPanel" :key="collaboration.selectedTask.task.id" shared
+                :task-id="collaboration.selectedTask.task.id" :user="account.account?.id" :people="availablePeople"
+                :progress="mine?.progressPercent" :manager="isAdmin" :archived="archived" :locked="busy"
+                @apply="updateStatus"/>
               <section class="comments-section">
                 <h4>评论与进度说明</h4>
                 <div v-if="!archived" class="reply-tools">
@@ -1337,6 +1372,15 @@ function changeSnapshot(value?: string) {
               >
             </div>
           </fieldset>
+          <fieldset v-if="taskForm.executorIds.length>1" class="weights">
+            <legend>工作量权重</legend>
+            <small>默认为 1，填写 1 至 100 的整数。比如 3 和 1 分别占 75% 和 25%。</small>
+            <label v-for="id in taskForm.executorIds" :key="id">
+              <span>{{memberName(id)}}</span>
+              <input type="number" :aria-label="memberName(id)+' 工作量'" min="1" max="100" step="1" required
+                :value="createWeights[id]??1" @input="createWeights[id]=($event.target as HTMLInputElement).valueAsNumber" />
+            </label>
+          </fieldset>
           <footer>
             <button class="ghost-button" type="button" @click="closeModal">取消</button
             ><button
@@ -1354,6 +1398,10 @@ function changeSnapshot(value?: string) {
   </main>
 </template>
 <style scoped>
+.weights label{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;overflow-wrap:anywhere}
+.weights input[type=number]{width:90px;min-width:68px}
+.weights small{color:var(--muted)}
+
 .space-welcome {max-width:640px;margin:4vh auto 0;color:var(--muted);line-height:1.8;overflow-wrap:anywhere}
 .space-welcome h2,.space-welcome h3 {color:var(--ink);margin:0}
 .space-welcome h3 {font-size:17px;margin-top:28px;padding-top:22px;border-top:1px solid var(--line)}

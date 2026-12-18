@@ -22,9 +22,21 @@ public class SharedTaskController {
     private final CollaborationService service;
     public SharedTaskController(CollaborationService service){this.service=service;}
 
+    private static java.util.Map<String,Integer> weights(java.util.Map<String,java.math.BigDecimal> values) {
+        if (values == null) return null;
+        var result = new java.util.HashMap<String,Integer>();
+        values.forEach((user,n) -> {
+            if (n == null || n.signum() <= 0 || n.compareTo(java.math.BigDecimal.valueOf(100)) > 0
+                    || n.stripTrailingZeros().scale() > 0)
+                throw new CollaborationException("TASK-WEIGHT",HttpStatus.BAD_REQUEST,"工作量须为 1 至 100 的整数");
+            result.put(user,n.intValueExact());
+        });
+        return result;
+    }
+
     @PostMapping("/tasks") @ResponseStatus(HttpStatus.CREATED)
     ApiResponse<?> create(@AuthenticationPrincipal AccountPrincipal user,@RequestHeader("Idempotency-Key") String key,
-                          @Valid @RequestBody CreateSharedTaskRequest request){return ok(service.createSharedTask(user.id(),key,request.spaceId(),request.title(),request.requirement(),parseDueAt(request.dueAt()),request.executionMode(),request.executorIds()));}
+                          @Valid @RequestBody CreateSharedTaskRequest request){return ok(service.createSharedTask(user.id(),key,request.spaceId(),request.title(),request.requirement(),parseDueAt(request.dueAt()),request.executionMode(),request.executorIds(),weights(request.workloads())));}
     @GetMapping("/spaces/{spaceId}/tasks") ApiResponse<?> list(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String spaceId){return ok(service.listTasks(user.id(),spaceId));}
     @GetMapping("/tasks/{taskId}") ApiResponse<?> get(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId){return ok(service.getTask(user.id(),taskId));}
     @PatchMapping("/tasks/{taskId}") ApiResponse<?> update(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
@@ -34,7 +46,7 @@ public class SharedTaskController {
     @DeleteMapping("/tasks/{taskId}") @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,@RequestHeader("If-Match") long version,@RequestParam(defaultValue="false") boolean confirmed){service.deleteTask(user.id(),taskId,version,confirmed);}
     @PutMapping("/tasks/{taskId}/executors") ApiResponse<?> replaceExecutors(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
-            @RequestHeader("If-Match") long version,@Valid @RequestBody ReplaceExecutorsRequest request){return ok(service.replaceExecutors(user.id(),taskId,version,request.executorIds(),request.reason(),request.executionMode()));}
+            @RequestHeader("If-Match") long version,@Valid @RequestBody ReplaceExecutorsRequest request){return ok(service.replaceExecutors(user.id(),taskId,version,request.executorIds(),request.reason(),request.executionMode(),weights(request.workloads())));}
     @PatchMapping("/tasks/{taskId}/execution-status") ApiResponse<?> updateStatus(@AuthenticationPrincipal AccountPrincipal user,@PathVariable String taskId,
             @RequestHeader("If-Match") long version,@RequestBody UpdateExecutionStatusRequest request){return ok(service.updateOwnExecutionStatus(user.id(),taskId,version,request.status(),request.progressPercent(),request.restore(),request.personalVersion()));}
     @PostMapping("/tasks/{taskId}/comments") @ResponseStatus(HttpStatus.CREATED)
@@ -53,9 +65,9 @@ public class SharedTaskController {
         }
     }
     public record CreateSharedTaskRequest(@NotBlank String spaceId,@NotBlank @Size(max=100) String title,@Size(max=2000) String requirement,
-            String dueAt,@NotNull ExecutionMode executionMode,@NotEmpty List<String> executorIds){}
+            String dueAt,@NotNull ExecutionMode executionMode,@NotEmpty List<String> executorIds,java.util.Map<String,java.math.BigDecimal> workloads){}
     public record UpdateSharedTaskRequest(@Size(max=100) String title,@Size(max=2000) String requirement,boolean clearRequirement,String dueAt,boolean clearDueAt){}
-    public record ReplaceExecutorsRequest(ExecutionMode executionMode,@NotEmpty List<String> executorIds,@NotBlank @Size(max=300) String reason){}
+    public record ReplaceExecutorsRequest(ExecutionMode executionMode,@NotEmpty List<String> executorIds,@NotBlank @Size(max=300) String reason,java.util.Map<String,java.math.BigDecimal> workloads){}
     public record UpdateExecutionStatusRequest(ExecutionStatus status,Integer progressPercent,boolean restore, Long personalVersion){}
     public record AddCommentRequest(@NotBlank @Size(max=2000) String content,String replyTo){}
 }

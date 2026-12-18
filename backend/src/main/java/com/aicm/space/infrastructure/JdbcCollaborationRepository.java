@@ -81,7 +81,10 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     @Override public void deleteNotificationsForSpace(String spaceId) {
         jdbc.update("DELETE FROM change_notifications WHERE (target_type='SPACE' AND target_id=?) OR (target_type='TASK' AND target_id IN (SELECT task_id FROM shared_tasks WHERE space_id=?)) OR (target_type='INVITATION' AND target_id IN (SELECT invitation_id FROM space_invitations WHERE space_id=?))",spaceId,spaceId,spaceId);
     }
-    @Override public void deleteTasksForSpace(String spaceId) { jdbc.update("DELETE FROM shared_tasks WHERE space_id=?",spaceId); }
+    @Override public void deleteTasksForSpace(String spaceId) {
+        jdbc.update("DELETE FROM task_stars WHERE task_id IN (SELECT task_id FROM shared_tasks WHERE space_id=?)",spaceId);
+        jdbc.update("DELETE FROM shared_tasks WHERE space_id=?",spaceId);
+    }
 
     @Override public void insertMember(SpaceMember m) {
         jdbc.update("INSERT INTO space_members(membership_id,space_id,user_id,role,joined_at,ended_at) VALUES(?,?,?,?,?,?)",
@@ -180,8 +183,15 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     @Override public boolean updateTaskStatus(String id,long version,ExecutionStatus status,Instant at) {
         return jdbc.update("UPDATE shared_tasks SET overall_status=?,last_edit_version=COALESCE(last_edit_version,version),version=version+1,updated_at=? WHERE task_id=? AND version=?",status.name(),ts(at),id,version)==1;
     }
-    @Override public boolean deleteTask(String id,long version) { return jdbc.update("DELETE FROM shared_tasks WHERE task_id=? AND version=?",id,version)==1; }
+    @Override public boolean deleteTask(String id,long version) {
+        if(jdbc.update("DELETE FROM shared_tasks WHERE task_id=? AND version=?",id,version)!=1) return false;
+        jdbc.update("DELETE FROM task_stars WHERE task_id=?",id);
+        return true;
+    }
 
+    @Override public void setWorkload(String taskId,String userId,int workload) {
+        jdbc.update("UPDATE task_executors SET workload=? WHERE task_id=? AND user_id=?",workload,taskId,userId);
+    }
     @Override public void insertExecutor(TaskExecutor e) { jdbc.update("INSERT INTO task_executors(task_id,user_id,execution_status,started_at,completed_at,version) VALUES(?,?,?,?,?,?)",e.taskId(),e.userId(),e.status().name(),ts(e.startedAt()),ts(e.completedAt()),e.version()); }
     @Override public List<TaskExecutor> spaceExecutors(String spaceId) {
         return jdbc.query("""
@@ -194,6 +204,7 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     @Override public Optional<TaskExecutor> findExecutor(String taskId,String userId) { return one("SELECT e.*,a.username FROM task_executors e JOIN accounts a ON a.account_id=e.user_id WHERE e.task_id=? AND e.user_id=?",this::executor,taskId,userId); }
     @Override public void archiveAndDeleteExecutor(String taskId,String userId,String archivedBy,Instant archivedAt) {
         jdbc.update("INSERT INTO task_executor_history(history_id,task_id,user_id,execution_status,started_at,completed_at,archived_at,archived_by,progress_percent) SELECT UUID(),task_id,user_id,execution_status,started_at,completed_at,?,?,CASE execution_status WHEN 'COMPLETED' THEN 100 WHEN 'NOT_STARTED' THEN 0 ELSE progress_percent END FROM task_executors WHERE task_id=? AND user_id=?",ts(archivedAt),archivedBy,taskId,userId);
+        jdbc.update("UPDATE task_steps SET assignee=NULL,version=version+1 WHERE shared_id=? AND assignee=?",taskId,userId);
         jdbc.update("DELETE FROM task_executors WHERE task_id=? AND user_id=?",taskId,userId);
     }
     @Override public boolean updateExecutorStatus(String taskId,String userId,long version,ExecutionStatus status,Instant started,Instant completed,Integer progress,Integer resume) {
@@ -277,7 +288,7 @@ public class JdbcCollaborationRepository implements CollaborationRepository {
     private SpaceChangeRecord spaceChange(ResultSet r,int n)throws SQLException { return new SpaceChangeRecord(r.getString("change_id"),r.getString("space_id"),r.getString("operator_id"),r.getString("operator_username"),r.getString("change_type"),r.getString("before_json"),r.getString("after_json"),instant(r,"created_at")); }
     private SpaceInvitation invitation(ResultSet r,int n)throws SQLException { return new SpaceInvitation(r.getString("invitation_id"),r.getString("space_id"),r.getString("space_name"),r.getString("inviter_id"),r.getString("invitee_id"),r.getString("invitee_username"),r.getString("message"),InvitationStatus.valueOf(r.getString("status")),instant(r,"responded_at"),instant(r,"created_at")); }
     private SharedTask task(ResultSet r,int n)throws SQLException { return new SharedTask(r.getString("task_id"),r.getString("creator_id"),r.getString("space_id"),r.getString("title"),r.getString("requirement_text"),instant(r,"due_at"),ExecutionMode.valueOf(r.getString("execution_mode")),ExecutionStatus.valueOf(r.getString("overall_status")),r.getLong("version"),instant(r,"created_at"),instant(r,"updated_at"),r.getObject("last_edit_version")==null ? r.getLong("version") : r.getLong("last_edit_version")); }
-    private TaskExecutor executor(ResultSet r,int n)throws SQLException { return new TaskExecutor(r.getString("task_id"),r.getString("user_id"),r.getString("username"),ExecutionStatus.valueOf(r.getString("execution_status")),instant(r,"started_at"),instant(r,"completed_at"),r.getLong("version"),r.getObject("progress_percent",Integer.class),r.getObject("resume_percent",Integer.class),r.getBoolean("suspended")); }
+    private TaskExecutor executor(ResultSet r,int n)throws SQLException { return new TaskExecutor(r.getString("task_id"),r.getString("user_id"),r.getString("username"),ExecutionStatus.valueOf(r.getString("execution_status")),instant(r,"started_at"),instant(r,"completed_at"),r.getLong("version"),r.getObject("progress_percent",Integer.class),r.getObject("resume_percent",Integer.class),r.getBoolean("suspended"),r.getInt("workload")); }
     private TaskComment comment(ResultSet r,int n)throws SQLException { return new TaskComment(r.getString("comment_id"),r.getString("task_id"),r.getString("author_id"),r.getString("author_username"),r.getString("content"),instant(r,"created_at"),r.getString("reply_to")); }
     private TaskChangeRecord change(ResultSet r,int n)throws SQLException { return new TaskChangeRecord(r.getString("change_id"),r.getString("task_id"),r.getString("operator_id"),r.getString("operator_username"),r.getString("change_type"),r.getString("before_json"),r.getString("after_json"),instant(r,"created_at")); }
     private Notification notification(ResultSet r,int n)throws SQLException { return new Notification(r.getString("notification_id"),r.getString("recipient_id"),r.getString("event_id"),r.getString("notification_state"),instant(r,"read_at"),r.getString("target_type"),r.getString("target_id"),r.getString("payload_json"),instant(r,"created_at")); }

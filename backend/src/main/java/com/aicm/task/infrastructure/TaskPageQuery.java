@@ -30,7 +30,7 @@ public class TaskPageQuery {
             JOIN spaces s ON s.space_id=t.space_id AND s.status='ACTIVE' AND s.archived_at IS NULL
             JOIN space_members m ON m.space_id=t.space_id AND m.user_id=e.user_id AND m.ended_at IS NULL
             WHERE e.user_id=:user AND t.moderation_status='VISIBLE' AND e.suspended=FALSE
-        ) mine
+        ) mine LEFT JOIN task_stars fav ON fav.owner_id=:user AND fav.task_id=mine.task_id
         """;
     private static final String PENDING = "state<>'COMPLETED'";
     private static final String SOON = PENDING + " AND due_at BETWEEN :now AND :soon";
@@ -41,8 +41,8 @@ public class TaskPageQuery {
     public record Filter(@Min(1) int page, @Min(1) @Max(100) int size,
                          @NotNull @Pattern(regexp="all|pending|done|overdue|today|upcoming|soon") String view,
                          String source, String status, LocalDate dueFrom, LocalDate dueTo,
-                         @Size(max=4000) String keyword, String sort, @Size(max=10000) List<UUID> stars) {}
-    public record Page(List<MyTaskView> items, long total, long page, Map<String,Long> counts, MyTaskView nearest) {}
+                         @Size(max=4000) String keyword, String sort, @Size(max=10000) List<UUID> stars, LocalDate calendarMonth, LocalDate selectedDay) {}
+    public record Page(List<MyTaskView> items, long total, long page, Map<String,Long> counts, MyTaskView nearest, List<String> starred, Map<String,Integer> days) {}
 
     public TaskPageQuery(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
 
@@ -60,7 +60,7 @@ public class TaskPageQuery {
             for (String key : VIEWS.keySet()) map.put(key, rs.getLong("n_"+key));
             return map;
         });
-        var nearest = jdbc.query("SELECT * "+BASE+" WHERE "+SOON+" ORDER BY due_at,task_id LIMIT 1",
+        var nearest = jdbc.query("SELECT mine.*,fav.starred "+BASE+" WHERE "+SOON+" ORDER BY due_at,mine.task_id LIMIT 1",
                 args, (rs,n) -> mapRow(rs, now)).stream().findFirst().orElse(null);
         String where = " WHERE " + VIEWS.get(filter.view());
         if (filter.source()!=null && !filter.source().isBlank()) {
@@ -83,20 +83,56 @@ public class TaskPageQuery {
             where += " AND due_at<:untilDay";
             args.addValue("untilDay", start(filter.dueTo().plusDays(1)));
         }
+        Map<String,Integer> days=new HashMap<>();
+        if(filter.calendarMonth()!=null) {
+            LocalDate month=filter.calendarMonth().withDayOfMonth(1);
+            args.addValue("monthStart",start(month)).addValue("monthEnd",start(month.plusMonths(1)));
+            where+=" AND due_at>=:monthStart AND due_at<:monthEnd";
+            // Use the same display zone as the list even when the database session is in UTC.
+            jdbc.query("SELECT due_at "+BASE+where,args,(org.springframework.jdbc.core.RowCallbackHandler)
+                    rs->days.merge(rs.getTimestamp(1).toInstant().atZone(ZONE).toLocalDate().toString(),1,Integer::sum));
+            if(filter.selectedDay()!=null) {
+                LocalDate day=filter.selectedDay();
+                args.addValue("selectedStart",start(day)).addValue("selectedEnd",start(day.plusDays(1)));
+                where+=" AND due_at>=:selectedStart AND due_at<:selectedEnd";
+            }
+        }
         long total = jdbc.queryForObject("SELECT COUNT(*) "+BASE+where, args, Long.class);
         long page = Math.min(filter.page(), Math.max(1, (total+filter.size()-1)/filter.size()));
-        String order = "due_at IS NULL,due_at,created_at DESC,task_id";
-        if ("created".equals(filter.sort())) order = "created_at DESC,task_id";
+        String order = "due_at IS NULL,due_at,created_at DESC,mine.task_id";
+        if ("created".equals(filter.sort())) order = "created_at DESC,mine.task_id";
         else if ("important".equals(filter.sort())) {
-            if (filter.stars()!=null && !filter.stars().isEmpty()) {
-                args.addValue("stars", filter.stars().stream().map(UUID::toString).toList());
-                order = "(task_id IN (:stars)) DESC," + order;
-            }
+            order = "COALESCE(fav.starred,0) DESC," + order;
         } else order = "(state='COMPLETED')," + order;
         args.addValue("size",filter.size()).addValue("offset",(page-1)*filter.size());
-        var rows = jdbc.query("SELECT * "+BASE+where+" ORDER BY "+order+" LIMIT :size OFFSET :offset",
-                args, (rs,n) -> mapRow(rs, now));
-        return new Page(rows, total, page, counts, nearest);
+        List<String> starred = new ArrayList<>();
+        var rows = jdbc.query("SELECT mine.*,fav.starred "+BASE+where+" ORDER BY "+order+" LIMIT :size OFFSET :offset",
+                args, (rs,n) -> {
+                    if(rs.getBoolean("starred")) starred.add(rs.getString("task_id"));
+                    return mapRow(rs, now);
+                });
+        return new Page(rows, total, page, counts, nearest, starred, days);
+    }
+
+    @Transactional
+    public void star(String user,UUID id,boolean enabled) {
+        var args=new MapSqlParameterSource("user",user).addValue("task",id.toString()).addValue("enabled",enabled);
+        if (jdbc.queryForObject("SELECT COUNT(*) "+BASE+" WHERE mine.task_id=:task",args,Integer.class)==0)
+            throw new com.aicm.task.application.TaskException("TASK-INVISIBLE",org.springframework.http.HttpStatus.NOT_FOUND,"这条事项已不可用");
+        jdbc.update("""
+            INSERT INTO task_stars(owner_id,task_id,starred) VALUES(:user,:task,:enabled)
+            ON DUPLICATE KEY UPDATE starred=VALUES(starred)
+            """,args);
+    }
+
+    @Transactional
+    public void importStars(String user,List<UUID> ids) {
+        if(ids.isEmpty()) return;
+        var args=new MapSqlParameterSource("user",user)
+                .addValue("ids",ids.stream().map(UUID::toString).distinct().toList());
+        // An explicit unstar is a tombstone. Import from another browser cannot reverse it.
+        jdbc.update("INSERT IGNORE INTO task_stars(owner_id,task_id,starred) SELECT :user,mine.task_id,TRUE "+
+                BASE+" WHERE mine.task_id IN (:ids) AND fav.owner_id IS NULL",args);
     }
 
     private static Timestamp start(LocalDate day) { return Timestamp.from(day.atStartOfDay(ZONE).toInstant()); }

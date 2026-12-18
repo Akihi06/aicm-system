@@ -359,7 +359,7 @@ paths:
   /tasks:
     post:
       operationId: createSharedTask
-      summary: 创建共享事项及执行人记录
+      summary: 创建共享事项及执行人记录，可传 workloads 将每个执行人 ID 映射到 1 至 100 的整数工作量，默认等权
       tags: [SharedTask]
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       responses: { "201": { description: 创建成功 } }
@@ -388,7 +388,7 @@ paths:
   /tasks/{taskId}/executors:
     put:
       operationId: replaceTaskExecutors
-      summary: 调整执行人并归档被移除者的状态，可同时传入 executionMode 切换 SINGLE 或 MULTI
+      summary: 调整执行人并归档被移除者的状态，可同时传入 executionMode 切换 SINGLE 或 MULTI，可传 workloads 调整各执行人工作量（1 至 100 的整数）
       tags: [SharedTask]
       parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ]
       responses: { "200": { description: 调整成功 } }
@@ -521,6 +521,67 @@ paths:
     delete: { operationId: deletePrivateTask, summary: 经确认后删除私人事项, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "204": { description: 删除成功 } } }
   /private-tasks/{taskId}/progress:
     patch: { operationId: updatePrivateTaskProgress, summary: 更新私人进度或恢复完成前的值, requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Progress" } } } }, tags: [PrivateTask], parameters: [ { $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IfMatch" } ], responses: { "200": { description: 更新成功 } } }
+  /my-tasks/{taskId}/star:
+    put:
+      operationId: setTaskStar
+      parameters: [ { $ref: "#/components/parameters/TaskId" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses: { "200": { description: 仅修改本人有权访问的事项星标 } }
+  /my-tasks/stars/import:
+    post:
+      operationId: importLegacyStars
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ids], properties: { ids: { type: array, maxItems: 500, items: { type: string, format: uuid } } } }
+      responses: { "200": { description: 仅补充旧星标，不覆盖已取消的星标 } }
+  /tasks/{taskId}/steps:
+    parameters: [ { $ref: "#/components/parameters/TaskId" } ]
+    get:
+      operationId: listSharedSteps
+      responses: { "200": { description: 返回有序子任务列表，含 id、title、assignee、done 和 version } }
+    post:
+      operationId: addSharedStep
+      summary: 提交 title（1 至 150 字），共享事项可指定 assignee 为执行人 ID，最多 100 条
+      responses: { "200": { description: 返回更新后的列表 } }
+  /tasks/{taskId}/steps/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/TaskId" }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { $ref: "#/components/parameters/IfMatch" }
+    patch:
+      operationId: updateSharedStep
+      summary: 以子任务版本提交 done，或提交 title 和可为空的 assignee
+      responses: { "200": { description: 返回更新后的列表 }, "409": { description: 子任务已变更 } }
+    delete:
+      operationId: deleteSharedStep
+      responses: { "200": { description: 返回更新后的列表 }, "409": { description: 子任务已变更 } }
+  /private-tasks/{taskId}/steps:
+    parameters: [ { $ref: "#/components/parameters/TaskId" } ]
+    get:
+      operationId: listPrivateSteps
+      responses: { "200": { description: 返回有序子任务列表，含 id、title、assignee、done 和 version } }
+    post:
+      operationId: addPrivateStep
+      summary: 提交 title（1 至 150 字），共享事项可指定 assignee 为执行人 ID，最多 100 条
+      responses: { "200": { description: 返回更新后的列表 } }
+  /private-tasks/{taskId}/steps/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/TaskId" }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { $ref: "#/components/parameters/IfMatch" }
+    patch:
+      operationId: updatePrivateStep
+      summary: 以子任务版本提交 done，或提交 title 和可为空的 assignee
+      responses: { "200": { description: 返回更新后的列表 }, "409": { description: 子任务已变更 } }
+    delete:
+      operationId: deletePrivateStep
+      responses: { "200": { description: 返回更新后的列表 }, "409": { description: 子任务已变更 } }
   /my-tasks/page:
     post:
       operationId: pageMyTasks
@@ -542,9 +603,11 @@ paths:
                 keyword: { type: string }
                 dueFrom: { type: string, format: date }
                 dueTo: { type: string, format: date }
+                calendarMonth: { type: string, format: date, description: 所选月份第一日，按北京时间统计 }
+                selectedDay: { type: string, format: date, description: 仅返回该日到期的事项，保留整月统计 }
                 stars: { type: array, items: { type: string, format: uuid } }
       responses:
-        "200": { description: 返回 items、page、total、counts 和 nearest }
+        "200": { description: 返回 items、page、total、counts、nearest、当前页星标 ID 列表 starred 和整月每日截止数 days }
   /notifications/unread-count:
     get: { operationId: countUnread, responses: { "200": { description: 当前用户有权读取的未读通知数 } } }
   /governance/admin/audit:

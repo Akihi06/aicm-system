@@ -4,7 +4,11 @@ import java.time.Instant;
 
 public record TaskExecutor(String taskId, String userId, String username, ExecutionStatus status,
                            Instant startedAt, Instant completedAt, long version,
-                           Integer progressPercent, @com.fasterxml.jackson.annotation.JsonIgnore Integer resumePercent, boolean suspended) {
+                           Integer progressPercent, @com.fasterxml.jackson.annotation.JsonIgnore Integer resumePercent, boolean suspended, int workload) {
+    public TaskExecutor(String taskId,String userId,String username,ExecutionStatus status,Instant startedAt,
+                        Instant completedAt,long version,Integer progressPercent,Integer resumePercent,boolean suspended) {
+        this(taskId,userId,username,status,startedAt,completedAt,version,progressPercent,resumePercent,suspended,1);
+    }
     public TaskExecutor(String taskId,String userId,String username,ExecutionStatus status,Instant startedAt,
                         Instant completedAt,long version,Integer progressPercent,Integer resumePercent) {
         this(taskId,userId,username,status,startedAt,completedAt,version,progressPercent,resumePercent,false);

@@ -96,8 +96,10 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
 
     @Override
     public boolean delete(String taskId, String ownerId, long expectedVersion) {
-        return jdbc.update("DELETE FROM private_tasks WHERE task_id=? AND owner_id=? AND version=?",
-                taskId, ownerId, expectedVersion) == 1;
+        if (jdbc.update("DELETE FROM private_tasks WHERE task_id=? AND owner_id=? AND version=?",
+                taskId, ownerId, expectedVersion) != 1) return false;
+        jdbc.update("DELETE FROM task_stars WHERE task_id=?", taskId);
+        return true;
     }
 
     @Override

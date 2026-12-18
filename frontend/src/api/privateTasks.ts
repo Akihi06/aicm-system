@@ -73,8 +73,12 @@ export interface TaskQuery extends Filters {
   source: string
   sort: string
   stars: string[]
+  calendarMonth?: string
+  selectedDay?: string
 }
 export interface TaskPage {
+  starred?: string[]
+  days?: Record<string, number>
   items: MyTask[]
   total: number
   page: number
@@ -91,3 +95,14 @@ export const createPrivateTask = (input: { title: string; requirement?: string; 
 export const updatePrivateTask = (task: MyTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(input) })
 export const updatePrivateProgress = (task: MyTask, progressPercent: number | 'RESTORE') => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(progressPercent === 'RESTORE' ? { restore: true } : { progressPercent }) })
 export const deletePrivateTask = (task: MyTask) => request<void>(`/api/v1/private-tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })
+
+export const setStar = (id:string,enabled:boolean) => request<boolean>('/api/v1/my-tasks/'+id+'/star',
+  {method:'PUT',body:JSON.stringify({enabled})})
+export const importStars = (ids:string[]) => request<boolean>('/api/v1/my-tasks/stars/import',
+  {method:'POST',body:JSON.stringify({ids})})
+export interface Step { id:string; title:string; assignee?:string; done:boolean; version:number }
+export function steps(shared:boolean,taskId:string,method='GET',step?:Step,body?:object) {
+  return request<Step[]>('/api/v1/'+(shared?'tasks':'private-tasks')+'/'+taskId+'/steps'+(step?'/'+step.id:''),{
+    method,headers:step?{'If-Match':String(step.version)}:{},body:body?JSON.stringify(body):undefined,
+  })
+}

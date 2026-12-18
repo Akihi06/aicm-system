@@ -142,10 +142,10 @@ export const useCollaborationStore = defineStore('collaboration', {
         this.tasks = this.tasks.filter((t) => t.task.id !== id)
       })
     },
-    async replaceExecutors(ids: string[], reason: string, mode: api.ExecutionMode) {
+    async replaceExecutors(ids: string[], reason: string, mode: api.ExecutionMode, workloads?:Record<string,number>) {
       if (!this.selectedTask) return
       await this.run(async () => {
-        await this.reflectTask(await api.replaceExecutors(this.selectedTask!.task, ids, reason, mode))
+        await this.reflectTask(await api.replaceExecutors(this.selectedTask!.task, ids, reason, mode, workloads))
       })
     },
     async updateStatus(status: api.Progress, personalVersion?: number) {

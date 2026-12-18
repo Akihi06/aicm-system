@@ -302,6 +302,12 @@ public class CollaborationService {
     @Transactional
     public TaskDetails createSharedTask(String userId, String key, String spaceId, String title,
                                         String requirement, Instant dueAt, ExecutionMode mode, List<String> executorIds) {
+        return createSharedTask(userId,key,spaceId,title,requirement,dueAt,mode,executorIds,null);
+    }
+
+    @Transactional
+    public TaskDetails createSharedTask(String userId, String key, String spaceId, String title,
+                                        String requirement, Instant dueAt, ExecutionMode mode, List<String> executorIds, Map<String,Integer> workloads) {
         validateKey(key);
         activeSpace(spaceId);
         requireManager(spaceId, userId);
@@ -319,7 +325,9 @@ public class CollaborationService {
         repository.insertTask(task);
         for (String executor : executors) repository.insertExecutor(new TaskExecutor(task.id(), executor,
                 repository.findUsername(executor).orElse(""), ExecutionStatus.NOT_STARTED, null, null, 0));
-        change(task.id(), userId, "CREATED", null, Map.of("title", task.title(), "executors", executors));
+        applyWorkloads(task.id(),executors,workloads);
+        change(task.id(), userId, "CREATED", null, Map.of("title", task.title(), "executors", executors,
+                "workloads",workloads==null?Map.of():workloads));
         repository.insertIdempotentResult(userId, "CREATE_SHARED_TASK", key, task.id(), now);
         String event = id();
         for (String executor : executors) if (!executor.equals(userId)) notifyOne(executor, event, "TASK", task.id(),
@@ -407,6 +415,11 @@ public class CollaborationService {
 
     @Transactional
     public TaskDetails replaceExecutors(String userId,String taskId,long version,List<String> executorIds,String reason,ExecutionMode requestedMode){
+        return replaceExecutors(userId,taskId,version,executorIds,reason,requestedMode,null);
+    }
+
+    @Transactional
+    public TaskDetails replaceExecutors(String userId,String taskId,long version,List<String> executorIds,String reason,ExecutionMode requestedMode, Map<String,Integer> workloads) {
         SharedTask task=requireTask(taskId);activeSpace(task.spaceId());requireManager(task.spaceId(),userId);
         required(reason,300,"调整说明");
         ExecutionMode mode=requestedMode==null?task.executionMode():requestedMode;
@@ -417,12 +430,13 @@ public class CollaborationService {
         for(String executor:next) if(!old.containsKey(executor)) repository.insertExecutor(new TaskExecutor(taskId,executor,repository.findUsername(executor).orElse(""),ExecutionStatus.NOT_STARTED,null,null,0));
         for (String retained:next) if(old.containsKey(retained) && old.get(retained).suspended())
             repository.resumeExecutor(taskId,retained);
+        applyWorkloads(taskId,next,workloads);
         ExecutionStatus overall=calculateOverall(repository.findExecutors(taskId),mode);
         boolean updated=repository.updateTaskAssignment(taskId,version,mode,overall,now());
         if(!updated) throw versionConflict("事项");
         change(taskId,userId,"EXECUTORS_REPLACED",Map.of("executors",old.keySet(),"executionMode",task.executionMode(),
                 "previousProgress",old.values().stream().map(e -> e.username()+" "+(e.progressPercent()==null?"进度待填":e.progressPercent()+"%")).collect(java.util.stream.Collectors.joining("、"))),
-                Map.of("executors",next,"executionMode",mode,"reason",reason));
+                Map.of("executors",next,"executionMode",mode,"reason",reason,"workloads",workloads==null?Map.of():workloads));
         notifyMembers(task.spaceId(),userId,id(),"TASK",taskId,Map.of("type","TASK_EXECUTORS_CHANGED","taskId",taskId));
         return details(requireTask(taskId));
     }
@@ -590,13 +604,22 @@ public class CollaborationService {
 
     private record ProgressSnapshot(ExecutionStatus status,Integer progressPercent) {}
     public record SpaceDetails(Space space,List<SpaceMember> members){}
+    private void applyWorkloads(String task,List<String> ids,Map<String,Integer> weights) {
+        if(weights==null) return;
+        if(!weights.keySet().equals(new HashSet<>(ids)) ||
+                weights.values().stream().anyMatch(n->n==null || n<1 || n>100))
+            throw bad("TASK-WEIGHT","请为每位执行人设置 1 至 100 的整数工作量");
+        weights.forEach((user,weight)->repository.setWorkload(task,user,weight));
+    }
+
     public record TaskDetails(SharedTask task,List<TaskExecutor> executors,String deadlineDisplayState){
         @com.fasterxml.jackson.annotation.JsonProperty("averageProgress")
         public java.math.BigDecimal averageProgress() {
             if (executors.isEmpty() || executors.stream().anyMatch(e->e.progressPercent()==null)) return null;
-            long sum = executors.stream().mapToLong(TaskExecutor::progressPercent).sum();
+            long sum = executors.stream().mapToLong(e->(long)e.progressPercent()*e.workload()).sum();
+            long total = executors.stream().mapToLong(TaskExecutor::workload).sum();
             // Round down so a partially complete team never displays 100%.
-            return java.math.BigDecimal.valueOf(sum).divide(java.math.BigDecimal.valueOf(executors.size()),
+            return java.math.BigDecimal.valueOf(sum).divide(java.math.BigDecimal.valueOf(total),
                     2, java.math.RoundingMode.DOWN);
         }
     }

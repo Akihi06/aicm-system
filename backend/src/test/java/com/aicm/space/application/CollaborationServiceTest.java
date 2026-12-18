@@ -104,6 +104,13 @@ class CollaborationServiceTest {
         verify(repository,never()).respondInvitation(any(),any(),any(),any());
     }
 
+    @Test void completedShareDependsOnWorkload() {
+        var done = new TaskExecutor("t","a","one",ExecutionStatus.COMPLETED,now,now,1,null,0,false,3);
+        var waiting = new TaskExecutor("t","b","two",ExecutionStatus.NOT_STARTED,null,null,0);
+        assertThat(new CollaborationService.TaskDetails(null,List.of(done,waiting),"NONE").averageProgress())
+                .isEqualByComparingTo("75");
+    }
+
     @Test void averageDoesNotRoundIncompleteTasksUpOrInventLegacyProgress() {
         var done = new TaskExecutor("t","u1","one",ExecutionStatus.COMPLETED,now,now,1);
         var nearly = new TaskExecutor("t","u2","two",ExecutionStatus.IN_PROGRESS,now,null,2,99,0);

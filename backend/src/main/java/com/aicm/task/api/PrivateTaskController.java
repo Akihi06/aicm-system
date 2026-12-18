@@ -1,5 +1,6 @@
 package com.aicm.task.api;
 
+import java.util.UUID;
 import com.aicm.account.api.AccountPrincipal;
 import com.aicm.shared.api.ApiResponse;
 import com.aicm.shared.trace.TraceContext;
@@ -91,6 +92,21 @@ public class PrivateTaskController {
                 @RequestHeader("If-Match") long version,
                 @RequestParam(defaultValue = "false") boolean confirmed) {
         service.delete(user.id(), taskId, version, confirmed);
+    }
+
+    public record Star(@jakarta.validation.constraints.NotNull Boolean enabled) {}
+    public record LegacyStars(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Size(max=500)
+                              java.util.List<@jakarta.validation.constraints.NotNull UUID> ids) {}
+    @org.springframework.web.bind.annotation.PutMapping("/my-tasks/{taskId}/star")
+    ApiResponse<?> star(@AuthenticationPrincipal AccountPrincipal user,@PathVariable java.util.UUID taskId,
+                        @Valid @RequestBody Star body) {
+        pages.star(user.id(),taskId,body.enabled());
+        return ok(body.enabled());
+    }
+    @PostMapping("/my-tasks/stars/import")
+    ApiResponse<?> importStars(@AuthenticationPrincipal AccountPrincipal user,@Valid @RequestBody LegacyStars body) {
+        pages.importStars(user.id(),body.ids());
+        return ok(true);
     }
 
     @PostMapping("/my-tasks/page")

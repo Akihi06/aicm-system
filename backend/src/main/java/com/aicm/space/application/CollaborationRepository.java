@@ -55,6 +55,7 @@ public interface CollaborationRepository {
     boolean updateTaskStatus(String id, long expectedVersion, ExecutionStatus status, Instant updatedAt);
     boolean deleteTask(String id, long expectedVersion);
 
+    void setWorkload(String taskId,String userId,int workload);
     void insertExecutor(TaskExecutor executor);
     List<TaskExecutor> findExecutors(String taskId);
     Optional<TaskExecutor> findExecutor(String taskId, String userId);

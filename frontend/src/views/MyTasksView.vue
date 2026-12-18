@@ -3,7 +3,10 @@ import ProgressSlider from '../components/ProgressSlider.vue'
 import { computed, watch, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useAccountStore } from '../stores/account'
 import { usePrivateTasksStore } from '../stores/privateTasks'
-import { privateDetail, type MyTask } from '../api/privateTasks'
+import TaskSteps from '../components/TaskSteps.vue'
+import TaskCalendar from '../components/TaskCalendar.vue'
+import {day} from '../domain/taskFilters'
+import { setStar, importStars, privateDetail, type MyTask } from '../api/privateTasks'
 
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { confirmAction } from './confirmAction'
@@ -50,17 +53,32 @@ function toggleDone(task: MyTask, input: HTMLInputElement) {
   input.checked = done
   return setProgress(task, done ? 'RESTORE' : 100)
 }
-const stars = ref<string[]>([])
-const starKey = () => 'aicm-important-' + account.account?.id
-function star(task: MyTask) {
-  stars.value = stars.value.includes(task.id)
-    ? stars.value.filter((id) => id !== task.id)
-    : [...stars.value, task.id]
+const stars=computed(()=>tasks.pageInfo?.starred ?? [])
+const calendar=ref(''),selectedDay=ref('')
+function moveCalendar(month:string) {
+  calendar.value=month
+  selectedDay.value=''
+}
+const starring=ref(false)
+async function star(task:MyTask) {
+  if(starring.value)return
+  starring.value=true
+  try{
+    await setStar(task.id,!stars.value.includes(task.id))
+    await tasks.refreshAfterSave()
+  }catch(e){notice.value=(e as Error).message}
+  finally{starring.value=false}
+}
+async function migrateStars(){
+  if(!account.account)return
+  const key='aicm-important-'+account.account.id
   try {
-    localStorage.setItem(starKey(), JSON.stringify(stars.value))
-  } catch {
-    notice.value = '本次已标记，浏览器暂时无法保存偏好。'
-  }
+    const stored=JSON.parse(localStorage.getItem(key)||'[]')
+    if(!Array.isArray(stored) || !stored.length)return
+    const ids=stored.filter(x=>typeof x==='string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x))
+    for(let i=0;i<ids.length;i+=500)await importStars(ids.slice(i,i+500))
+    localStorage.removeItem(key)
+  } catch {notice.value='本机星标暂未同步，重新进入后会重试。'}
 }
 const soon = computed(() => tasks.pageInfo?.counts.soon ?? 0)
 const nearest = computed(() => tasks.pageInfo?.nearest)
@@ -72,7 +90,7 @@ const pages = computed(() => Math.ceil(total.value / pageSize))
 const parameters = computed(() => ({
   ...tasks.filters, dueFrom: tasks.filters.dueFrom || undefined, dueTo: tasks.filters.dueTo || undefined,
   view: showSoon.value ? 'soon' : view.value, source: source.value, sort: sortOrder.value,
-  stars: sortOrder.value === 'important' ? [...stars.value] : [],
+  stars: [], calendarMonth:calendar.value||undefined, selectedDay:selectedDay.value||undefined,
 }))
 let delay: number
 let mounted = false
@@ -148,6 +166,7 @@ const filterCount = computed(
       .length,
 )
 function reset() {
+  moveCalendar('')
   showSoon.value = false
   view.value = 'all'
   source.value = ''
@@ -187,14 +206,12 @@ onBeforeRouteLeave(
     !changed() ||
     confirmAction('离开事项编辑？', '未保存的内容会丢失。', '放弃编辑'),
 )
-onMounted(() => {
+let disposed=false
+onMounted(async () => {
   document.addEventListener('click', closeOutside)
   document.addEventListener('focusin', closeOutside)
-  try {
-    const stored = JSON.parse(localStorage.getItem(starKey()) || '[]')
-    if (Array.isArray(stored))
-      stars.value = stored.filter(id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id))
-  } catch {}
+  await migrateStars()
+  if(disposed)return
   if (route.query.view === 'pending') {
     reset()
     chooseView('pending')
@@ -218,6 +235,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('click', closeOutside)
   document.removeEventListener('focusin', closeOutside)
+  disposed=true
   mounted = false
   clearInterval(timer)
   clearTimeout(delay)
@@ -328,6 +346,8 @@ function dateLabel(value?: string) {
           <h1>我的事项</h1>
         </div>
         <div class="hero-actions">
+          <button class="ghost-button" type="button" :aria-pressed="!!calendar"
+            @click="moveCalendar(calendar?'':day(now).slice(0,8)+'01')">{{calendar?'返回列表':'截止日历'}}</button>
           <RouterLink class="ghost-button" to="/ai">智能录入</RouterLink
           ><button class="primary-button" type="button" @click="openCreate">＋ 新建私人事项</button>
         </div>
@@ -399,6 +419,8 @@ function dateLabel(value?: string) {
           <label>截止日期从<input v-model="tasks.filters.dueFrom" type="date" /></label
           ><label>至<input v-model="tasks.filters.dueTo" type="date" /></label>
         </div>
+        <TaskCalendar v-if="calendar" :month="calendar" :selected="selectedDay" :now="now"
+          :counts="tasks.pageInfo?.days||{}" @move="moveCalendar" @select="selectedDay=$event" />
         <p v-if="notice" class="saved-note" :class="{ 'undo-bar': !!undo }" role="status">
           {{ notice }} <button v-if="undo" class="ghost-button" @click="restore">撤销完成</button
           ><button v-if="undo" class="ghost-button" aria-label="关闭完成提示" @click="dismissUndo">
@@ -437,7 +459,7 @@ function dateLabel(value?: string) {
                   <RouterLink v-else class="task-title"
                     :to="{ path: '/collaboration', query: { space: task.spaceId, task: task.id } }"
                     >{{ task.title }}</RouterLink>
-                  <button type="button" class="star-item" title="星标保存在本机浏览器"
+                  <button type="button" class="star-item" title="星标随账号同步" :disabled="starring || tasks.loading"
                     :aria-label="'星标 ' + task.title" :aria-pressed="stars.includes(task.id)"
                     @click="star(task)">{{ stars.includes(task.id) ? '★' : '☆' }}</button>
                 </h3>
@@ -469,6 +491,8 @@ function dateLabel(value?: string) {
               <RouterLink v-else class="open-shared" :aria-label="'查看分工 ' + task.title"
                 :to="{ path: '/collaboration', query: { space: task.spaceId, task: task.id } }">查看分工</RouterLink>
               <div v-if="task.source === 'PRIVATE' && expanded === task.id" class="task-extra">
+                <TaskSteps :task-id="task.id" :progress="task.progressPercent" :locked="tasks.loading"
+                  @apply="setProgress(task,$event)" />
                 <p>{{ task.requirement || '没有补充要求。' }}</p>
                 <button @click="openEdit(task)">编辑事项</button>
                 <RouterLink :to="{ path: '/ai', query: { target: 'PRIVATE:' + task.id } }">智能更新</RouterLink>
