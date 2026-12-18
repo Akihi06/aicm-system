@@ -20,6 +20,13 @@ export const usePrivateTasksStore = defineStore('privateTasks', {
     completedCount: (state) => state.items.filter((item) => item.status === 'COMPLETED').length,
   },
   actions: {
+    resetPage(query: api.TaskQuery) {
+      // Replace the query immediately so an in-flight response cannot restore the previous filter.
+      this.query = query
+      this.pageInfo = null
+      this.items = []
+      this.error = ''
+    },
     async fetchPage(poll = false) {
       const request = ++this.revision
       const query = this.query

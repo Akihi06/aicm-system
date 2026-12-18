@@ -120,11 +120,12 @@ async function changePage(next: number, scroll = false) {
     if (scroll) document.querySelector('.task-views')?.scrollIntoView({ block: 'start' })
   } catch { /* The store shows the error. */ }
 }
-watch(parameters, () => {
+watch(parameters, filters => {
+  tasks.resetPage({ ...filters, page: 1, size: pageSize })
   if (!mounted) return
   clearTimeout(delay)
   delay = window.setTimeout(() => void changePage(1), 180)
-}, { flush: 'sync' })
+}, { immediate: true, flush: 'sync' })
 function dueSoon() {
   reset()
   showSoon.value = true
@@ -238,7 +239,7 @@ onMounted(async () => {
   mounted = true
   timer = window.setInterval(() => {
     now.value = Date.now()
-    if (!document.hidden && !tasks.loading && !showCreate.value && !tasks.error)
+    if (!document.hidden && tasks.pageInfo && !tasks.loading && !showCreate.value && !tasks.error)
       void tasks.fetchPage(true).catch(() => undefined)
   }, 10000)
   if (account.account)
@@ -483,7 +484,7 @@ function dateLabel(value?: string) {
           </button>
         </p>
         <p v-if="invalidDates" class="workspace-alert" role="alert">结束日期不能早于开始日期。</p>
-        <p v-else-if="tasks.loading && !tasks.items.length" role="status">正在加载事项…</p>
+        <p v-else-if="!tasks.pageInfo && !tasks.error" role="status">正在加载事项…</p>
         <div v-else-if="!visible.length && !tasks.error" class="task-empty">
           <template v-if="tasks.pageInfo?.counts.all"
             ><h3>{{ view === 'pending' && counts.find(c => c.id === 'pending')?.total === 0 ? '你的待办已全部完成' : '当前条件下没有事项' }}</h3>

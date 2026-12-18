@@ -14,6 +14,34 @@ describe('task writes', () => {
     vi.resetAllMocks()
   })
 
+  it('clears stale rows and totals before the debounced filter request starts', async () => {
+    const store = usePrivateTasksStore()
+    const query = { page: 1, size: 20, view: 'pending', source: '', sort: 'due', stars: [] }
+    const pending: privateApi.TaskPage = {
+      page: 1, counts: { all: 32, pending: 30, done: 2 }, total: 30,
+      items: [{ id: '1', title: '报告', status: 'NOT_STARTED', source: 'PRIVATE',
+        createdAt: '', deadlineState: 'NO_DEADLINE' }],
+    }
+    store.resetPage(query)
+    vi.mocked(privateApi.taskPage).mockResolvedValueOnce(pending)
+    await store.load()
+    expect(store.pageInfo?.total).toBe(30)
+    let resolve!: (page: privateApi.TaskPage) => void
+    vi.mocked(privateApi.taskPage).mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const late = store.fetchPage(true)
+    store.resetPage({ ...query, view: 'all' })
+    expect(store.pageInfo).toBeNull()
+    expect(store.items).toEqual([])
+    resolve(pending)
+    await late
+    expect(store.pageInfo).toBeNull()
+    expect(store.items).toEqual([])
+    vi.mocked(privateApi.taskPage).mockResolvedValueOnce({ ...pending, total: 32 })
+    await store.load()
+    expect(store.pageInfo?.total).toBe(32)
+    expect(store.items).toHaveLength(1)
+  })
+
   it('ignores a late response from an earlier search', async () => {
     const store = usePrivateTasksStore()
     const query = { page: 1, size: 20, view: 'all', source: '', sort: 'due', stars: [] }
