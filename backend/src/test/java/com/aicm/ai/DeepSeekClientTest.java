@@ -41,6 +41,30 @@ class DeepSeekClientTest {
         assertThrows(IllegalStateException.class, () -> new DeepSeekClient(mapper, jdbc, "", 20));
     }
 
+    @Test void unlimitedModeCountsEveryAttemptWithoutACeiling() {
+        var unlimited = new DeepSeekClient(mapper, jdbc, "unit-test-token", -1);
+        assertTrue(unlimited.enabled());
+        assertTrue(unlimited.status().contains("每日不限次数"));
+        for (int i = 0; i < 25; i++) unlimited.reserve();
+        verify(jdbc, times(25)).update(eq("INSERT INTO cloud_ai_daily_usage(usage_day, attempts) VALUES (?,1) "
+                + "ON DUPLICATE KEY UPDATE attempts=attempts+1"), any(java.time.LocalDate.class));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test void invalidLimitOrMissingKeyCannotEnableUnlimitedUse() {
+        assertThrows(IllegalStateException.class, () -> new DeepSeekClient(mapper, jdbc, "", -1));
+        assertThrows(IllegalStateException.class, () -> new DeepSeekClient(mapper, jdbc, "unit-test-token", -2));
+        assertTrue(api.status().contains("上限 20 次"));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test void positiveLimitStillAllowsRemainingQuota() {
+        when(jdbc.update(startsWith("UPDATE cloud_ai_daily_usage"), any(java.time.LocalDate.class), eq(20)))
+                .thenReturn(1, 0);
+        assertDoesNotThrow(api::reserve);
+        assertEquals("AI-DAILY-LIMIT", assertThrows(TaskException.class, api::reserve).code());
+    }
+
     @Test void noQuotaStopsBeforeHttp() {
         assertEquals("AI-DAILY-LIMIT", assertThrows(TaskException.class, api::reserve).code());
     }
