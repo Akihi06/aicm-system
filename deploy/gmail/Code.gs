@@ -59,9 +59,9 @@ function reminderText(digest) {
   for (const {title, deadline, relative} of items) {
     if (typeof title !== 'string' || !title.trim() || title.length > 122 ||
         /[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069<>@.:/]/.test(title) ||
-        typeof deadline !== 'string' || !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(deadline) ||
+        typeof deadline !== 'string' || !/^\d{4}-\d\d-\d\d (?:[01]\d:[0-5]\d|2[0-3]:[0-5]\d|当天截止)$/.test(deadline) ||
         typeof relative !== 'string' ||
-        !/^(剩余|已逾期)(不足 1 分钟| \d{1,2} 小时( \d{1,2} 分钟)?| \d{1,2} 分钟)$/.test(relative)) throw Error();
+        !/^(剩余|已逾期)(不足 1 分钟| \d{1,8} 小时( [0-5]?\d 分钟)?| [0-5]?\d 分钟)$/.test(relative)) throw Error();
     out += '\n「' + title + '」\n截止 ' + deadline + ' · ' + relative + '\n';
   }
   if (more) out += '\n另有 ' + more + ' 项，请在消息中心查看。\n';

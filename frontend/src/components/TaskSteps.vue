@@ -3,6 +3,8 @@ import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {steps,type Step} from '../api/privateTasks'
 import {confirmAction} from '../views/confirmAction'
 import {onBeforeRouteLeave} from 'vue-router'
+import {useAccountStore} from '../stores/account'
+const account=useAccountStore()
 const props=defineProps<{taskId:string;shared?:boolean;manager?:boolean;archived?:boolean;user?:string;
   people?:{userId:string;username:string}[];progress?:number|null;locked?:boolean; mode?:string}>()
 const emit=defineEmits<{apply:[number];changed:[]}>()
@@ -16,7 +18,7 @@ const done=computed(()=>items.value.filter(x=>x.done).length)
 function dirty(){return !!(title.value.trim() || person.value || editing.value)}
 defineExpose({dirty})
 function warn(e:BeforeUnloadEvent){if(dirty()){e.preventDefault();e.returnValue=''}}
-onBeforeRouteLeave(()=>!dirty() || confirmAction('离开子任务编辑？','未提交的内容会丢失。','放弃编辑'))
+onBeforeRouteLeave(()=>!account.account || !dirty() || confirmAction('离开子任务编辑？','未提交的内容会丢失。','放弃编辑'))
 function edit(item?:Step) {
   editing.value=item
   title.value=item?.title||''

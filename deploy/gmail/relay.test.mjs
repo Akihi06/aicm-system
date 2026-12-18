@@ -86,3 +86,16 @@ test('optional digest uses only bounded signed fields, without retaining titles'
   assert.match(sent[0][2],/onrender\.com\/notifications/)
   assert.doesNotMatch(props.get('AICM_LIMIT'),/课程报告/)
 })
+
+test('date-only deadlines and long overdue intervals match ReminderDigest', () => {
+  const {send, sent} = relay()
+  const line = {title:'演示作业', deadline:'2027-01-01 当天截止', relative:'剩余 2 小时'}
+  const mail = items => send({purpose:'REMINDER', code:'000000', digest:{items,more:0}})
+  for (const bad of [{deadline:'2027-01-01 当天截止并转发'}, {deadline:'2027-01-01 25:60'},
+    {relative:'已逾期 200 小时 60 分钟'}, {relative:'剩余 2 小时\n其他内容'}])
+    assert.equal(mail([{...line,...bad}]), 'AICM_REJECTED')
+  assert.equal(sent.length, 0)
+  assert.equal(mail([line, {...line,deadline:'2026-12-01 13:00',relative:'已逾期 128 小时 5 分钟'}]), 'AICM_SENT')
+  assert.match(sent[0][2], /2027-01-01 当天截止 · 剩余 2 小时/)
+  assert.match(sent[0][2], /已逾期 128 小时 5 分钟/)
+})
