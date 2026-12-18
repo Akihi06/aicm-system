@@ -87,9 +87,11 @@ function sessionEnded() {
   if (!auth.account || auth.loading) return
   auth.setSession(null)
   auth.recovery = null
-  auth.error = '登录已失效，请重新登录。'
+  auth.error = '登录已失效，请重新登录。未保存的修改不会自动提交。'
+  // An open confirmation belongs to the previous session.
+  document.querySelectorAll<HTMLDialogElement>('dialog.confirm-action[open]').forEach(dialog => dialog.close('cancel'))
   if (route.path === '/account') {
-    window.location.reload()
+    sessionVersion.value++
     return
   }
   void router.replace('/account')

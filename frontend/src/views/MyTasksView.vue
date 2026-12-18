@@ -219,6 +219,7 @@ onMounted(() => window.addEventListener('beforeunload',warnEdit))
 onUnmounted(() => window.removeEventListener('beforeunload',warnEdit))
 onBeforeRouteLeave(
   () =>
+    !account.account ||
     !showCreate.value ||
     !changed() ||
     confirmAction('离开事项编辑？', '未保存的内容会丢失。', '放弃编辑'),

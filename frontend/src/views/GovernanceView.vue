@@ -34,7 +34,7 @@ const active = ref(''),
 const selfSpace = computed(() => form.targetType === 'SPACE' && !!auth.account &&
   spaces.value.some(s => s.id === form.spaceId && s.adminId === auth.account?.id))
 const dirty = () => !!(form.description || attachment.value || reason.value || appealFile.value)
-onBeforeRouteLeave(() => !dirty() || confirmAction('放弃尚未提交的内容？','离开后，举报或申诉的文字和附件将丢失。','放弃并离开'))
+onBeforeRouteLeave(() => !auth.account || !dirty() || confirmAction('放弃尚未提交的内容？','离开后，举报或申诉的文字和附件将丢失。','放弃并离开'))
 function warn(event: BeforeUnloadEvent) {
   if (dirty()) { event.preventDefault(); event.returnValue = true }
 }

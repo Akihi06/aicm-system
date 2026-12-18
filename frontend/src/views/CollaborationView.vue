@@ -267,7 +267,7 @@ function unsaved() {
   )
 }
 onBeforeRouteLeave(
-  () => !unsaved() || confirmAction('离开共享空间？', '未保存的编辑或未发表的评论会丢失。', '离开页面'),
+  () => !account.account || !unsaved() || confirmAction('离开共享空间？', '未保存的编辑或未发表的评论会丢失。', '离开页面'),
 )
 function beforeUnload(e: BeforeUnloadEvent) {
   if (unsaved()) {

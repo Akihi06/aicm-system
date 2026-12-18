@@ -149,7 +149,7 @@ function hasUnsaved() {
 function warnUnload(e:BeforeUnloadEvent) {
   if(hasUnsaved()){e.preventDefault();e.returnValue=''}
 }
-onBeforeRouteLeave(() => !hasUnsaved() || confirmAction('离开智能录入？','未提交的截图、正在识别的请求或未保存的修改将丢失。','离开页面'))
+onBeforeRouteLeave(() => !account.account || !hasUnsaved() || confirmAction('离开智能录入？','未提交的截图、正在识别的请求或未保存的修改将丢失。','离开页面'))
 onMounted(async () => {
   window.addEventListener('beforeunload',warnUnload)
   try {
