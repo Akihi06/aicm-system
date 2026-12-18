@@ -75,6 +75,6 @@
 前端使用 Vue 3 和 TypeScript，后端使用 Java 17、Spring Boot 和 MyBatis。Flyway 管理数据库迁移，本地使用 MySQL，公网使用 TiDB Cloud。
 
 - [开发指南](docs/DEVELOPMENT.md) · [团队分工](docs/DEVELOPMENT.md#团队分工) · [架构设计](docs/architecture/design-alignment.md) · [接口契约](docs/openapi/openapi.yaml)
-- [课程交付源码 v1.0.0](https://github.com/Akihi06/aicm-system/tree/v1.0.0) · [设计与版本说明](docs/baseline/README.md) · [云端部署](deploy/cloud.md)
+- [数据库迁移](backend/src/main/resources/db/migration/) · [设计与版本说明](docs/baseline/README.md) · [云端部署](deploy/cloud.md)
 
 首页校园影像来自[四川大学宣传部](https://xcb.scu.edu.cn/xczy/xyfj.htm)。
