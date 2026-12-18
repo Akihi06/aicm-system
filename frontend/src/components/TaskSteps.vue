@@ -63,7 +63,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener('beforeun
 
 <template>
   <section class="steps" aria-label="子任务">
-    <div class="summary"><strong>子任务 · {{ done }}/{{ items.length }}</strong>
+    <div class="step-summary"><strong>子任务 · {{ done }}/{{ items.length }}</strong>
       <button type="button" @click="run()" :disabled="busy">刷新</button></div>
     <small v-if="busy" role="status">保存中…</small>
     <progress v-if="items.length" :max="items.length" :value="done" aria-label="子任务完成数量"/>
@@ -87,7 +87,7 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener('beforeun
       <button v-if="dirty()" type="button" @click="edit()">取消</button>
     </form>
     <small v-else-if="!items.length">还没有子任务</small>
-    <div v-if="!archived && mine && relevant.length" class="summary">
+    <div v-if="!archived && mine && relevant.length" class="step-summary">
       <small>{{ shared?'我的分工和共同子任务':'子任务完成比例' }} · {{ percent }}%</small>
       <button type="button" :disabled="busy || locked || dirty() || percent===progress" @click="apply">应用到我的进度</button>
     </div>
@@ -96,9 +96,9 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener('beforeun
 </template>
 <style scoped>
 .steps{padding:14px;background:var(--wash,#f4f7f7);margin:14px 0;border-radius:10px;font-size:14px;text-align:left;min-width:0}
-.step,.steps form,.summary,.step label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.summary{justify-content:space-between}
-.step,.steps form,.summary{margin:6px 0}
+.step,.steps form,.step-summary,.step label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.step-summary{justify-content:space-between;color:#153d45}
+.step,.steps form,.step-summary{margin:6px 0}
 .step{border-bottom:1px solid #dae4e2;padding:6px 0}
 .step label,.steps input:not([type=checkbox]){flex:1 1 130px;min-width:0}
 .step input[type=checkbox]{width:18px;height:18px;accent-color:#07635e;margin:0}
