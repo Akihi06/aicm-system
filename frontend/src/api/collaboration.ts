@@ -81,7 +81,7 @@ export const takeovers = () => request<Takeover[]>(queueUrl)
 export const reviewTakeover = (r:Takeover, approve:boolean, reason:string) =>
   request<boolean>(queueUrl+'/'+r.spaceId+'/'+r.id,{method:'POST',body:JSON.stringify({approve,reason})})
 export const reminderSettings = (settings?:Reminders) => request<Reminders>('/api/v1/notifications/settings',
-  settings ? {method:'PUT',body:JSON.stringify({hours:settings.hours,email:settings.email})} : undefined)
+  settings ? {method:'PUT',body:JSON.stringify({hours:settings.hours,email:settings.email,details:settings.details})} : undefined)
 export const syncSpace = (id:string, task?:string) =>
   request<{current:SpaceDetails; tasks:TaskDetails[]; comments:TaskComment[]; changes:TaskChange[]}>(
     spaceUrl(id)+'/sync'+(task?'?task='+encodeURIComponent(task):''),pollOptions)

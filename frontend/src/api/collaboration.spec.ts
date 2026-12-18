@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSpace, updateOwnStatus, type SharedTask } from './collaboration'
+import { reminderSettings, createSpace, updateOwnStatus, type SharedTask } from './collaboration'
 
 describe('collaboration API', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -10,6 +10,15 @@ describe('collaboration API', () => {
     vi.stubGlobal('fetch', fetchMock)
     await createSpace({ name: '课程项目' })
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/spaces', expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': '11111111-1111-1111-1111-111111111111' }) }))
+  })
+
+  it.each([true, false])('persists the email detail choice %s', async (details) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 })
+    vi.stubGlobal('fetch', fetchMock)
+    await reminderSettings({ hours: 24, email: true, verified: true, mailAvailable: true, details })
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/notifications/settings', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({hours:24,email:true,details}),
+    }))
   })
 
   it('distinguishes numeric progress and cancellation of completion', async () => {
