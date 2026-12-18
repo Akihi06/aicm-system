@@ -15,6 +15,20 @@ class AiNoticePolicyTest {
     private final DraftCandidate draft = new DraftCandidate("写报告","2026-12-20T12:59:59Z","提交 PDF",
             List.of("林夏"), List.of(), Map.of("dueAt","2026-12-20T20:59:59+08:00"));
 
+    @Test void keepsNamingClarificationWithOneDeliveryOnly() {
+        var main=new DraftCandidate("提交实验报告","2026-12-22T10:00:00Z","格式 PDF",List.of("各组"),List.of(),Map.of());
+        var note=new DraftCandidate("文件命名要求：需包含组号","2026-12-21T16:00:00Z","文件名需写组号",
+                List.of("老师"),List.of(),Map.of("title","文件名需要写组号吗？"));
+        var items=AiNoticePolicy.attachNamingNote(List.of(note,main));
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).requirement()).contains("PDF","组号");
+        assertThat(items.get(0).dueAt()).isEqualTo(main.dueAt());
+        assertThat(items.get(0).personHints()).containsExactly("各组");
+        var second=new DraftCandidate("文件命名规则独立提交",null,"",List.of(),List.of(),Map.of("title","提交文件命名规则"));
+        assertThat(AiNoticePolicy.attachNamingNote(List.of(main,second))).containsExactly(main,second);
+        assertThat(AiNoticePolicy.attachNamingNote(List.of(main,note,second))).hasSize(3);
+    }
+
     @Test void senderIsNotAnExecutorWhenTheNoticeAssignsGroupLeaders() {
         for (var proof : List.of(Map.of("title","请各组组长在周五前提交报告","personHints","陈老师"),
                                 Map.of("title","提交报告","personHints","请各组组长"))) {

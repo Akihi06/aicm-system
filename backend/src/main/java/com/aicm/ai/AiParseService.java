@@ -49,12 +49,15 @@ public class AiParseService {
 
     public ParseOutcome parseImage(byte[] image, String mediaType, LocalDate sourceDate) {
         try {
-            UserMessage message = UserMessage.builder().text(textPrompt("图片中的通知文字", sourceDate))
+            UserMessage message = UserMessage.builder().text(textPrompt("图片中的通知文字。群聊里的文件名、格式等补充说明写入对应事项的 requirement。"
+                    + "提问和回复须合并理解，单独的疑问不能当成指令。不得把文件命名要求再拆成事项或另配时间。"
+                    + "有多个独立交付动作时分别保留。", sourceDate))
                     .media(new Media(MimeTypeUtils.parseMimeType(mediaType), new ByteArrayResource(image))).build();
             OllamaOptions options = structuredOptions(extractionConverter.getJsonSchema());
             String response = chatModel.call(new Prompt(List.of(message), options), true);
             Extraction extraction = extractionConverter.convert(response);
             List<DraftCandidate> drafts = extraction == null || extraction.drafts() == null ? List.of() : extraction.drafts().stream().limit(20).toList();
+            drafts = AiNoticePolicy.attachNamingNote(drafts);
             return drafts.isEmpty() ? ParseOutcome.failure("AI-NO-RESULT", "图片中没有识别到可用事项") : ParseOutcome.success(drafts);
         } catch (TaskException ex) { throw ex; }
         catch (Exception exception) {

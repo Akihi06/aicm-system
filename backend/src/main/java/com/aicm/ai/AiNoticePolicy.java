@@ -37,6 +37,34 @@ final class AiNoticePolicy {
             + "发到|邮箱|平台|链接|打印|附上|补交|增加|新增|改用|另需|还需|要求.{0,6}(?:调整|改成|改为|修改|更新)|"
             + "(?i:PDF|DOCX?|PPTX?|XLSX?|ZIP|JPG|PNG)");
 
+    // A naming clarification can be attached only to one unambiguous delivery.
+    static List<DraftCandidate> attachNamingNote(List<DraftCandidate> drafts) {
+        if (drafts.size() != 2) return drafts;
+        for (int i=0; i<2; i++) {
+            var note=drafts.get(i);
+            var main=drafts.get(1-i);
+            if (note.title()==null || main.title()==null || note.evidence()==null
+                    || !main.title().matches(".*(提交|上交|上传|交付|报送|发送).*")
+                    || !note.title().matches("^(文件命名|文件名|附件命名|附件名)(要求|规则|格式|需|应|必须|要|按|包含|写|[:：]).*")
+                    || note.evidence().containsKey("dueAt")) continue;
+            String quote=note.evidence().getOrDefault("title","");
+            if (quote==null || !quote.matches(".*(文件名|附件名|命名).*")
+                    || (quote+note.title()+note.requirement()).matches("(?s).*(提交|整理|上交|上传|修改|重命名|另行|负责|截止|制定|检查|发布|发送).*")) continue;
+            if (note.personHints()!=null && note.personHints().stream().anyMatch(h->h!=null && !h.isBlank()
+                    && (main.personHints()==null || !main.personHints().contains(h)) && quote.contains(h))) continue;
+            String detail=note.requirement()==null || note.requirement().isBlank()?note.title():note.requirement();
+            String requirement=main.requirement()==null?"":main.requirement().strip();
+            if (!requirement.contains(detail)) requirement=requirement.isEmpty()?detail:requirement+"。"+detail;
+            if (requirement.length()>2000) continue;
+            var evidence=new LinkedHashMap<String,String>();
+            if (main.evidence()!=null) evidence.putAll(main.evidence());
+            evidence.putIfAbsent("requirement",quote);
+            return List.of(new DraftCandidate(main.title(),main.dueAt(),requirement,main.personHints(),
+                    main.uncertainFields(),evidence));
+        }
+        return drafts;
+    }
+
     private static int number(String s) {
         if (s == null) return 0;
         if (Character.isDigit(s.charAt(0))) return Integer.parseInt(s);
