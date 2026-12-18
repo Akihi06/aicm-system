@@ -113,4 +113,56 @@ class AiNoticePolicyTest {
                 "交纸质版",Map.of("dueAt","明天下午三点","requirement","另需交纸质版"),true,null);
         assertThat(AiNoticePolicy.update(c,task,null,date).changedFields()).containsExactly("dueAt","requirement");
     }
+
+    @Test void missingImageEvidenceCannotSilentlyChangeADeadline() {
+        for (var quote : List.of("", "2027-01-12T15:00:00Z", "截止时间有变", "上午八点开会，下午三点提交")) {
+            var change = new UpdateCandidate(List.of("dueAt"), null,"2027-01-12T15:00:00Z",null,
+                    Map.of("dueAt",quote),true,null);
+            var checked = AiNoticePolicy.update(change,task,null,date);
+            assertThat(checked.changedFields()).as(quote).isEmpty();
+            assertThat(checked.dueAt()).isNull();
+        }
+        var unverified = AiNoticePolicy.draft(draft,null,date,true);
+        assertThat(unverified.dueAt()).isNull();
+        assertThat(unverified.uncertainFields()).anyMatch(s -> s.contains("截止时间"));
+    }
+
+    @Test void useQuotedLocalClockInsteadOfModelTimeZoneForBothImageModes() {
+        for (String quote : List.of("2027年1月12日下午三点","北京时间 2027年1月12日 15:00（UTC+8）")) {
+            var proof = Map.of("dueAt",quote);
+            var change = new UpdateCandidate(List.of("dueAt"), null,"2027-01-12T15:00:00Z",null,proof,true,null);
+            assertThat(AiNoticePolicy.update(change,task,null,date).dueAt()).isEqualTo("2027-01-12T15:00+08:00");
+            var image = new DraftCandidate("提交总结","2027-01-12T01:00:00Z","",List.of(),List.of(),proof);
+            assertThat(AiNoticePolicy.draft(image,null,date,true).dueAt()).isEqualTo("2027-01-12T15:00+08:00");
+        }
+    }
+
+    @Test void senderRecipientAndPageFooterDoNotBecomeAssignees() {
+        var image = new DraftCandidate("提交报告",null,"",List.of("陈老师","全体同学","林溪","小周"),
+                List.of(),Map.of("title","请林溪在周五前提交报告给小周", "personHints","陈老师"));
+        var checked = AiNoticePolicy.draft(image,null,date,true);
+        assertThat(checked.personHints()).containsExactly("林溪");
+        assertThat(checked.evidence().get("personHints")).doesNotContain("陈老师");
+        var noSubject = new DraftCandidate("上传答辩视频",null,"",List.of("陈老师","全体同学"),List.of(),
+                Map.of("title","请上传答辩视频","personHints","陈老师"));
+        assertThat(AiNoticePolicy.draft(noSubject,null,date,false).personHints()).isEmpty();
+        assertThat(AiNoticePolicy.draft(noSubject,"陈老师：请上传答辩视频。全体同学可见",date,true).personHints()).isEmpty();
+    }
+
+    @Test void keepTeachersExplicitlyAssignedAndIsolateEachImageItem() {
+        var image = new DraftCandidate("提交报告",null,"",List.of("陈老师","林溪","小周"),List.of(),
+                Map.of("title","请陈老师和林溪一起提交报告","personHints","请陈老师和林溪一起提交报告"));
+        assertThat(AiNoticePolicy.draft(image,null,date,false).personHints()).containsExactly("陈老师","林溪");
+        var other = new DraftCandidate("检查材料",null,"",List.of("陈老师","小周"),List.of(),
+                Map.of("title","由小周负责检查材料","personHints","陈老师"));
+        assertThat(AiNoticePolicy.draft(other,null,date,false).personHints()).containsExactly("小周");
+    }
+    @Test void doNotUseMessageDateForAnUnscheduledDelivery() {
+        var image = new DraftCandidate("提交笔记","2026-12-18","具体截止日期另行通知。",List.of(),List.of("截止时间","截止时间"),
+                Map.of("dueAt","2026-12-18","title","请大家提交笔记"));
+        var result = AiNoticePolicy.draft(image,null,date,true);
+        assertThat(result.dueAt()).isNull();
+        assertThat(result.evidence()).doesNotContainKey("dueAt");
+        assertThat(result.uncertainFields()).containsExactly("截止时间");
+    }
 }

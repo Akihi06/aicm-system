@@ -148,6 +148,72 @@ final class AiNoticePolicy {
     private static final Pattern GROUP_SUBJECT = Pattern.compile(
             "(?:^|[，。！：\\s]|请)((?:各(?:小)?组|每(?:个)?(?:小)?组)(?:组长|负责人|代表))(?=在|于|须|需|务必|负责|提交|完成|上交|上传|[，：\\s]|$)");
 
+    // Image models may return a UTC value for a local wall clock, even when
+    // their evidence is empty. Re-read the clock from this item's quote only.
+    private static final Pattern DATE = Pattern.compile(
+            "(?:[0-9]{4}[年/-])?[0-9]{1,2}[月/-][0-9]{1,2}|[今明后]天|(?:周|星期|礼拜)[一二三四五六日天1-7]");
+    private static final Pattern UNDECIDED = Pattern.compile(
+            "(?:日期|时间|截止日|期限|交期|截止).{0,6}(?:另行通知|待定|未定|尚未确定|再通知|另行公布|未确定)");
+    private static final Pattern ISO_TIME = Pattern.compile("\\d{4}-\\d\\d-\\d\\dT\\d\\d:");
+    private static final Pattern OTHER_ZONE = Pattern.compile(
+            "(?i)(?:UTC|GMT)(?!\\s*\\+0?8(?!\\d))|美东|美西|纽约时间|东京时间|伦敦时间");
+
+    private static Deadline imageTime(Map<String,String> proof, String proposed, LocalDate date) {
+        for (String key : List.of("dueAt", "title", "requirement")) {
+            String quote = proof.get(key);
+            if (quote == null || ISO_TIME.matcher(quote).find()) continue;
+            if (OTHER_ZONE.matcher(quote).find()) return null;
+            if (CLOCK.matcher(quote).find()) return deadline(quote, proposed, date);
+        }
+        return null;
+    }
+
+    private static boolean undecided(Map<String,String> proof, String requirement) {
+        return UNDECIDED.matcher(requirement == null ? "" : requirement).find()
+                || proof.values().stream().anyMatch(q -> UNDECIDED.matcher(q).find());
+    }
+
+    private static String imageDate(Map<String,String> proof, String proposed) {
+        if (proposed == null) return null;
+        String quote = proof.getOrDefault("dueAt","");
+        if (CLOCK.matcher(quote).find() || !DATE.matcher(quote).find()) return null;
+        return precision(quote, proposed);
+    }
+
+    // A signature, avatar, recipient, or audience label is not an assignee.
+    private static final Pattern AUDIENCE = Pattern.compile("大家|各位|所有人|全体|同学们|全体同学|各位同学|所有同学|全体成员|群成员");
+    private static boolean assigned(String name, String source) {
+        if (AUDIENCE.matcher(name).matches() || !source.contains(name)) return false;
+        String subject = Pattern.quote(name);
+        String boundary = "(?:^|[\\s，。！：:、；]|请|由|让|安排|指定|通知|和|与|及|@)";
+        String action = "(?:请|务必|需要?|须|必须|负责|完成|提交|整理|上传|上交|准备|参加|核对|检查|撰写|交付|确认|报送|汇总|编写|协助|跟进|处理|制作|收集|发送|更新|担任|领取|填写|交|写|做|带|到场|提供|联系)";
+        String partner = "(?:\\s*(?:和|与|及|、)\\s*[^和与及、\\s，。！；：:]{1,12}){0,6}";
+        String timing = "(?:(?:在|于|最迟|明天|今天|后天|星期|周|下周|本周|\\d)[^，。！？；\\n]{0,35}?)?";
+        return Pattern.compile(boundary + subject + partner + "[ \\t]*(?:一起|分别|共同)?" + timing + action)
+                .matcher(source).find()
+                || Pattern.compile("(?:执行人|负责人|分工|指派给|交由|负责人员|经办人)\\s*[:：是为]?\\s*"
+                        + subject + "(?=$|[\\s、，。；])").matcher(source).find();
+    }
+
+    private static List<String> verifyAssignees(List<String> hints, Map<String,String> proof,
+                                        String raw, boolean single) {
+        var supported = new ArrayList<String>();
+        for (String hint : hints) {
+            String name = hint.strip();
+            for (String quote : List.of(proof.getOrDefault("personHints",""), proof.getOrDefault("title",""),
+                    proof.getOrDefault("requirement",""), single && raw != null ? raw : "")) {
+                if (assigned(name,quote)) {
+                    if (!supported.contains(name)) supported.add(name);
+                    break;
+                }
+            }
+        }
+        if (supported.isEmpty()) proof.remove("personHints");
+        else if (!supported.equals(hints) || !proof.getOrDefault("personHints","").contains(supported.get(0)))
+            proof.put("personHints", supported.get(0));
+        return List.copyOf(supported);
+    }
+
     private static String precision(String source, String value) {
         if (value == null || source == null || CLOCK.matcher(source).find()) return value;
         if (!Pattern.compile("[0-9]{1,2}月[0-9]{1,2}|[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|明天|后天|今天|周[一二三四五六日天]|星期[一二三四五六日天]").matcher(source).find()) return value;
@@ -174,6 +240,7 @@ final class AiNoticePolicy {
         String attribution = proof.getOrDefault("personHints","");
         String action = proof.getOrDefault("title","");
         String context = single && raw != null ? raw : action + "\n" + attribution;
+        hints = verifyAssignees(hints,proof,raw,single);
         var subject = GROUP_SUBJECT.matcher(context);
         if (subject.find()) {
             String role = subject.group(1);
@@ -189,14 +256,26 @@ final class AiNoticePolicy {
                                 Pattern.quote(hint) + "\\s*$")))) supported.add(hint);
                 }
                 hints = List.copyOf(supported);
-                if (!attribution.contains(role)) proof.put("personHints",role);
+                proof.put("personHints", attribution.contains(role) ? attribution : role);
             }
         }
         String scope = single && raw != null ? raw : proof.getOrDefault("dueAt",action);
-        Deadline time = deadline(scope, d.dueAt(), date);
+        Deadline time = raw == null ? imageTime(proof,d.dueAt(),date) : deadline(scope, d.dueAt(), date);
         if (time != null) proof.put("dueAt",time.quote());
-        return new DraftCandidate(d.title(), time == null ? precision(scope, d.dueAt()) : time.iso(), d.requirement(),
-                hints, d.uncertainFields(), proof);
+        String due = time != null ? time.iso() : raw == null ? imageDate(proof,d.dueAt()) : precision(scope,d.dueAt());
+        boolean pendingDate = raw == null && undecided(proof,d.requirement());
+        if (pendingDate) {
+            due = null;
+            proof.remove("dueAt");
+        }
+        List<String> uncertain = d.uncertainFields() == null ? List.of() : d.uncertainFields().stream()
+                .filter(field -> field != null && !field.isBlank()).distinct().toList();
+        if (raw == null && due == null && (pendingDate || (d.dueAt() != null && !d.dueAt().isBlank()))) {
+            uncertain = new ArrayList<>(uncertain);
+            if (uncertain.stream().noneMatch(s -> s.contains("截止") || s.contains("日期")))
+                uncertain.add("截图时间依据不足，请核对截止时间");
+        }
+        return new DraftCandidate(d.title(), due, d.requirement(), hints, uncertain, proof);
     }
 
     static UpdateCandidate update(UpdateCandidate c, Map<String,String> current, String raw, LocalDate date) {
@@ -215,10 +294,10 @@ final class AiNoticePolicy {
         if (c.changedFields().contains("dueAt")) {
             // Image models sometimes put the deadline sentence under the wrong evidence key.
             String source = raw == null ? proof.getOrDefault("dueAt",scope) : raw;
-            Deadline time = deadline(source, c.dueAt(), date);
-            String iso = time == null ? precision(source, c.dueAt()) : time.iso();
+            Deadline time = raw == null ? imageTime(proof,c.dueAt(),date) : deadline(source, c.dueAt(), date);
+            String iso = time != null ? time.iso() : raw == null ? imageDate(proof,c.dueAt()) : precision(source,c.dueAt());
             if (time != null) proof.put("dueAt",time.quote());
-            if (iso != null && !iso.isBlank()) {
+            if (iso != null && !iso.isBlank() && (raw != null || !undecided(proof,null))) {
                 try {
                     String normalized = iso.length()==10 ? LocalDate.parse(iso).toString() : OffsetDateTime.parse(iso).toInstant().toString();
                     if (!normalized.equals(current.get("dueAt"))) {
@@ -242,7 +321,9 @@ final class AiNoticePolicy {
         }
         proof.keySet().retainAll(fields);
         return new UpdateCandidate(fields,title,due,requirement,proof,true,
-                fields.isEmpty() ? "没有可确认的字段变化，请核对通知或手动修改" : c.explanation());
+                fields.isEmpty() && raw == null && c.changedFields().contains("dueAt") && due == null
+                        ? "未核实到新的截止时间，请核对截图或手动修改"
+                        : fields.isEmpty() ? "没有可确认的字段变化，请核对通知或手动修改" : c.explanation());
     }
 
     private static boolean different(String value, String existing) {

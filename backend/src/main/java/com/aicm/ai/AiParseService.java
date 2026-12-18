@@ -49,13 +49,27 @@ public class AiParseService {
 
     public ParseOutcome parseImage(byte[] image, String mediaType, LocalDate sourceDate) {
         try {
-            UserMessage message = UserMessage.builder().text(textPrompt("图片中的通知文字。群聊里的文件名、格式等补充说明写入对应事项的 requirement。"
+            UserMessage message = UserMessage.builder().text(textPrompt("图片中的通知文字。不要把头像、发送人、页脚或可见范围当作分工。群聊里的文件名、格式等补充说明写入对应事项的 requirement。"
                     + "提问和回复须合并理解，单独的疑问不能当成指令。不得把文件命名要求再拆成事项或另配时间。"
-                    + "有多个独立交付动作时分别保留。", sourceDate))
+                    + "有多个独立交付动作时分别保留。" + IMAGE_QUOTES, sourceDate))
                     .media(new Media(MimeTypeUtils.parseMimeType(mediaType), new ByteArrayResource(image))).build();
-            OllamaOptions options = structuredOptions(extractionConverter.getJsonSchema());
+            OllamaOptions options = structuredOptions(extractionConverter.getJsonSchema(), true);
             String response = chatModel.call(new Prompt(List.of(message), options), true);
-            Extraction extraction = extractionConverter.convert(response);
+            Extraction extraction;
+            try {
+                extraction = extractionConverter.convert(response);
+            } catch (RuntimeException malformed) {
+                // A local vision model can repeat a field up to the JSON token limit.
+                // Never issue a second paid request or retry a cancelled/failed call.
+                if (!chatModel.localOnly() || response == null || response.stripTrailing().endsWith("}"))
+                    throw malformed;
+                String retry = "只提取聊天气泡中的任务。标题用动作加交付物，不要用群名、发信人或栏目名。格式和文件命名归入对应的要求。"
+                        + "只保留正文明确指派的执行人。没有事项时 drafts 为空。原消息日期为"
+                        + (sourceDate == null ? LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) : sourceDate)
+                        + "。" + IMAGE_QUOTES;
+                UserMessage compact = UserMessage.builder().text(retry).media(message.getMedia()).build();
+                extraction = extractionConverter.convert(chatModel.call(new Prompt(List.of(compact),options),true));
+            }
             List<DraftCandidate> drafts = extraction == null || extraction.drafts() == null ? List.of() : extraction.drafts().stream().limit(20).toList();
             drafts = AiNoticePolicy.attachNamingNote(drafts);
             return drafts.isEmpty() ? ParseOutcome.failure("AI-NO-RESULT", "图片中没有识别到可用事项") : ParseOutcome.success(drafts);
@@ -76,10 +90,10 @@ public class AiParseService {
     public UpdateCandidate parseUpdateImage(byte[] image, String mediaType, LocalDate sourceDate, String currentJson) {
         try {
             UserMessage message = UserMessage.builder()
-                    .text(updatePrompt("补充通知在所附图片中，请读取图片内容", sourceDate, currentJson))
+                    .text(updatePrompt("补充通知在所附图片中，请读取图片内容。" + IMAGE_QUOTES, sourceDate, currentJson))
                     .media(new Media(MimeTypeUtils.parseMimeType(mediaType), new ByteArrayResource(image)))
                     .build();
-            String response = chatModel.call(new Prompt(List.of(message), structuredOptions(updateConverter.getJsonSchema())), true);
+            String response = chatModel.call(new Prompt(List.of(message), structuredOptions(updateConverter.getJsonSchema(), true)), true);
             return updateConverter.convert(response);
         } catch (TaskException ex) { throw ex; }
         catch (Exception exception) {
@@ -104,17 +118,18 @@ public class AiParseService {
     }
 
     private String call(String prompt, String schema) {
-        OllamaOptions options = structuredOptions(schema);
+        OllamaOptions options = structuredOptions(schema, false);
         String response = chatModel.call(new Prompt(prompt, options), false);
         return response;
     }
 
-    private OllamaOptions structuredOptions(String schema) {
+    private OllamaOptions structuredOptions(String schema, boolean image) {
         try {
             Map<String, Object> format = objectMapper.readValue(schema, new TypeReference<>() {});
             allowStringMapValues(format);
             configureExtractionSchema(format);
             configureUpdateSchema(format);
+            if (image) requireImageQuotes(format);
             return OllamaOptions.builder().format(format).build();
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("AI output schema is invalid", exception);
@@ -188,6 +203,33 @@ public class AiParseService {
             changed.put("items", Map.of("type", "string", "enum", List.of("title", "dueAt", "requirement")));
         }
     }
+
+    // Use the same evidence contract for local structured decoding and cloud JSON.
+    @SuppressWarnings("unchecked")
+    private void requireImageQuotes(Map<String,Object> schema) {
+        var fields = (Map<String,Object>) schema.get("properties");
+        boolean create = fields.containsKey("drafts");
+        if (create) {
+            var drafts = (Map<String,Object>) fields.get("drafts");
+            fields = (Map<String,Object>) ((Map<String,Object>) drafts.get("items")).get("properties");
+        }
+        if (create) {
+            // Keep the decoder from repeating uncertainty notes until a response is truncated.
+            fields.put("uncertainFields", Map.of("type","array","maxItems",4,
+                    "items",Map.of("type","string","enum", List.of("标题","截止时间","交付要求","执行人"))));
+            fields.put("personHints", Map.of("type","array","maxItems",20,"items",Map.of("type","string")));
+        }
+        var quotes = new java.util.LinkedHashMap<String,Object>();
+        for (String key : List.of("title","dueAt","requirement","personHints")) {
+            if (create || !key.equals("personHints")) quotes.put(key,Map.of("type","string"));
+        }
+        fields.put("evidence",Map.of("type","object","additionalProperties",false,
+                "properties",quotes,"required",List.copyOf(quotes.keySet())));
+    }
+
+    private static final String IMAGE_QUOTES = """
+            图片中的日期和时刻按北京时间（+08:00）读取，不要转换成 UTC。evidence.dueAt 必须逐字抄录对应日期和时刻，保留上午、下午等词，不能写 ISO 时间。没有依据的字段在 evidence 中填空字符串。
+            """;
 
     private String textPrompt(String rawContent, LocalDate sourceDate) {
         return """

@@ -738,7 +738,7 @@ async function discard() {
           <p class="paste-tip" v-if="!imagePreview || inputMode === 'TEXT'">可拖入截图或按 <kbd>Ctrl + V</kbd> 粘贴，Mac 使用 <kbd>⌘ + V</kbd>。</p>
           <div class="source-date">
             <label class="ai-field">原消息日期<input v-model="sourceDate" :disabled="loading" type="date" /></label>
-            <small>“明天”等相对日期按这一天计算，默认用北京时间的今天。</small>
+            <small>“明天”等相对日期按这一天计算，默认用北京时间的今天。<template v-if="inputMode === 'IMAGE'">请对照截图核对北京时间{{ mode === 'CREATE' ? '和执行人，发信人不一定负责执行' : '' }}。</template></small>
           </div>
           <button
             class="primary-button"

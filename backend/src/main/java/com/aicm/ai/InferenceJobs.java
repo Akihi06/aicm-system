@@ -33,6 +33,8 @@ public class InferenceJobs {
         this.request = request;
     }
 
+    boolean localOnly() { return cloud == null; }
+
     public String call(Prompt prompt, boolean image) {
         var user = (AccountPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         String id = request.getHeader("X-AI-Request");
