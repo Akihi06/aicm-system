@@ -85,12 +85,12 @@ function editEmail() {
     </p>
     <form v-if="editing && !sentTo" @submit.prevent="send">
       <label
-        >邮箱地址<input
+        >{{ status?.maskedEmail ? '新邮箱地址' : '邮箱地址' }}<input
           v-model.trim="email"
           type="email"
           maxlength="254"
           autocomplete="email"
-          :placeholder="status?.demo ? 'student@aicm.test' : '请输入常用邮箱'"
+          :placeholder="status?.demo ? 'student@aicm.test' : status?.maskedEmail ? '请输入与当前绑定邮箱不同的地址' : '请输入常用邮箱'"
           required
           :disabled="busy"
       /></label>

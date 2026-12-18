@@ -146,13 +146,21 @@ public class EmailRecoveryService {
             throw new CredentialVerificationException("当前密码不正确");
         }
         limiter.success("BIND", username, ip);
-        send(target, Purpose.BIND, email.toLowerCase(Locale.ROOT));
+        send(target, Purpose.BIND, newBindingAddress(target, email));
+    }
+
+    private static String newBindingAddress(Address target, String email) {
+        String normalized = email.toLowerCase(Locale.ROOT);
+        if (normalized.equalsIgnoreCase(target.email())) {
+            throw new AccountConflictException("新邮箱不能与当前绑定的邮箱相同，请输入其他邮箱");
+        }
+        return normalized;
     }
 
     @Transactional
     public Status bind(String username, String email, String code) {
         Address target = address(username, true);
-        String normalized = email.toLowerCase(Locale.ROOT);
+        String normalized = newBindingAddress(target, email);
         codes.consume(target.owner(), Purpose.BIND, normalized, code);
         saveVerifiedEmail(target.owner().id(), normalized);
         return status(username);
