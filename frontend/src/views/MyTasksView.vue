@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createOnce } from '../api/createOnce'
+const saveOnce = createOnce()
 import ProgressEditor from '../components/ProgressEditor.vue'
 import { confirmProgress, progressInput } from './progress'
 import type { ProgressMode, ProgressChange } from '../api/privateTasks'
@@ -280,7 +282,30 @@ function openCreate() {
   resetForm()
   showCreate.value = true
 }
+const latest = ref<MyTask>()
+async function compareLatest() {
+  if (!editing.value) return
+  try {
+    latest.value = { ...await privateDetail(editing.value.id), source: 'PRIVATE', deadlineState: 'ACTIVE' }
+  } catch { deadlineError.value = '暂时无法读取最新版，请保留输入并重试。' }
+}
+function mergeLatest() {
+  const old = editing.value, current = latest.value
+  if (!old || !current) return
+  if (form.title === old.title) form.title = current.title
+  if (form.requirement === (old.requirement || '')) form.requirement = current.requirement || ''
+  if (form.dueAt === localMinute(old.dueAt)) form.dueAt = localMinute(current.dueAt)
+  if (!progressChanged()) {
+    percentDraft.value = current.progressPercent ?? 0
+    modeDraft.value = current.progressMode ?? 'MANUAL'
+  }
+  editing.value = current
+  latest.value = undefined
+  tasks.error = ''
+  deadlineError.value = '已合并未修改的字段，请核对自己的修改后再保存。'
+}
 function openEdit(task: MyTask) {
+  latest.value = undefined
   menu.value = ''
   editing.value = task
   modeDraft.value=task.progressMode??'MANUAL'
@@ -326,7 +351,7 @@ async function submit() {
           dueAt,
           clearDueAt: !form.dueAt,
         })
-      else await tasks.create({ ...update, title: form.title, requirement: form.requirement || undefined, dueAt })
+      else await tasks.create({ ...update, title: form.title, requirement: form.requirement || undefined, dueAt }, saveOnce)
       if (!editing.value) {
         reset()
         clearTimeout(delay)
@@ -384,7 +409,7 @@ function dateLabel(value?: string) {
       <section class="tasks-content">
         <div v-if="soon || showSoon" role="status" class="due-strip">
           <div><strong>{{ soon }} 项将在 24 小时内截止</strong><span v-if="nearest"
-            >　最近截止 · {{ dateLabel(nearest.dueAt) }}　{{ nearest.title }}</span></div>
+            >　最近截止 · {{ nearest.dueDate || dateLabel(nearest.dueAt) }}　{{ nearest.title }}</span></div>
           <button class="ghost-button" @click="showSoon ? reset() : dueSoon()">
             {{ showSoon ? '返回全部' : '查看临期' }}
           </button>
@@ -494,7 +519,7 @@ function dateLabel(value?: string) {
                 </h3>
                 <footer>
                   <time v-if="task.dueAt" :class="{ late: matchesView(task, 'overdue', now) }"
-                    :datetime="task.dueAt">{{ displayDate(task.dueAt) }} {{ displayDate(task.dueAt, true) }} 截止</time>
+                    :datetime="task.dueAt">{{ task.dueDate ? task.dueDate + ' 当天截止' : displayDate(task.dueAt) + ' ' + displayDate(task.dueAt, true) + ' 截止' }}</time>
                   <span v-else>无截止时间</span>
                   <span>{{ task.source === 'PRIVATE' ? '私人事项' : task.spaceName }}</span>
                   <span v-if="matchesView(task, 'overdue', now) && sortOrder !== 'due'" class="late">已逾期</span>
@@ -549,6 +574,14 @@ function dateLabel(value?: string) {
         </header>
         <form @submit.prevent="submit">
           <p v-if="deadlineError || tasks.error" role="alert" class="workspace-alert">{{ deadlineError || tasks.error }}</p>
+          <div v-if="editing && tasks.error.includes('已被其他操作更新')">
+            <button type="button" class="ghost-button" @click="compareLatest">查看最新版</button>
+            <div v-if="latest" style="overflow-wrap:anywhere">
+              <strong>最新版 · {{ latest.title }}</strong>
+              <p>{{ latest.requirement || '无要求' }} · {{ latest.dueDate || (latest.dueAt ? new Date(latest.dueAt).toLocaleString() : '无截止时间') }} · {{ latest.progressPercent ?? 0 }}%</p>
+              <button type="button" class="ghost-button" @click="mergeLatest">保留我的改动，合并其余字段</button>
+            </div>
+          </div>
           <label
             >标题<input
               v-model.trim="form.title"
@@ -561,7 +594,8 @@ function dateLabel(value?: string) {
               maxlength="2000"
               placeholder="补充交付标准、资料或注意事项"
             ></textarea></label
-          ><label>截止时间<input v-model="form.dueAt" type="datetime-local" @input="deadlineError = ''" /></label>
+          ><small v-if="editing?.dueDate && form.dueAt === localMinute(editing.dueAt)">原通知为 {{ editing.dueDate }} 当天截止。下方显示按天提醒的时间边界，保持不变即可保留日期。</small>
+          <label>截止时间<input v-model="form.dueAt" type="datetime-local" @input="deadlineError = ''" /></label>
           <ProgressEditor v-model:mode="modeDraft" v-model:percent="percentDraft" :task-id="editing?.id"/>
           <footer>
             <button class="ghost-button" type="button" @click="closeEditor">取消</button

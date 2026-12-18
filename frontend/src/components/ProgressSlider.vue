@@ -18,6 +18,11 @@ const previous=computed(()=>{
   if(event?.byMe && event.newMode===props.mode && event.newPercent===props.value && event.oldPercent!=null
      && !(event.newMode==='STEPS' && event.oldMode==='STEPS')) return event
 })
+import { confirmAction } from '../views/confirmAction'
+async function dismiss() {
+  const dirty = modeDraft.value !== (props.mode || 'MANUAL') || draft.value !== (props.value ?? 0)
+  if (!dirty || await confirmAction('放弃进度修改？','本次修改尚未保存。','放弃修改')) dialog.value?.close()
+}
 async function open(){
   modeDraft.value=props.mode||'MANUAL'
   draft.value=props.value??0
@@ -64,13 +69,13 @@ function commit(input: HTMLInputElement) {
       @pointercancel="preview = undefined"
       @change="commit($event.target as HTMLInputElement)" />
     <Teleport to="body">
-      <dialog ref="dialog" @close="opened=false" class="progress-panel" aria-label="调整进度和查看记录">
+      <dialog ref="dialog" @cancel.prevent="dismiss" @close="opened=false" class="progress-panel" aria-label="调整进度和查看记录">
         <form @submit.prevent="save()">
           <h3>{{ label }}</h3>
           <ProgressEditor v-if="opened" :task-id="taskId" :user="user" :shared="shared" v-model:mode="modeDraft" v-model:percent="draft"/>
           <p v-if="opened && stale" role="alert">进度有更新，请关闭后重新打开。</p>
           <footer>
-            <button class="ghost-button" type="button" @click="dialog?.close()">取消</button>
+            <button class="ghost-button" type="button" @click="dismiss">取消</button>
             <button class="primary-button" :disabled="disabled || stale">保存进度</button>
           </footer>
         </form>

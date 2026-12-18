@@ -38,6 +38,9 @@ if seed:
     task = call("private-tasks",dict(title="恢复验收",progressMode="STEPS",dueAt="2032-02-29T08:00:00Z"))
     call("private-tasks/"+task["id"]+"/steps",dict(title="校对"))
     call("my-tasks/"+task["id"]+"/star",dict(enabled=True),"PUT")
+assert [s["name"] for s in call("spaces")] == ["异机验收空间"]
+assert call("ai/drafts") == []
+assert call("ai/suggestions") == []
 page = call("my-tasks/page",dict(view="all",page=1,size=20,sort="important",calendarMonth="2032-02-01"))
 assert page["total"] == 1 and page["days"] == {"2032-02-29":1}
 task = page["items"][0]

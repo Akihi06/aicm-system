@@ -64,13 +64,14 @@ public class PrivateTaskService {
                 normalize(requirement), dueAt, value, statusFor(value),
                 source == null ? TaskSource.MANUAL : source, 0, now, now);
         try {
-            repository.insert(task);
+            // Reserve the key first. A concurrent replay must never insert a second task.
             repository.saveIdempotentResult(ownerId, CREATE_OPERATION, idempotencyKey, task.id(), now);
         } catch (DuplicateKeyException race) {
             String resultId = repository.findIdempotentResult(ownerId, CREATE_OPERATION, idempotencyKey)
                     .orElseThrow(() -> race);
             return get(ownerId, resultId);
         }
+        repository.insert(task);
         auditLog.record(ownerId, "CREATED", "PRIVATE_TASK", task.id());
         ledger.record(false,task.id(),ownerId,ownerId,"MANUAL",mode,0,value);
         return mode.equals("MANUAL")?task:get(ownerId,task.id());
@@ -166,12 +167,12 @@ public class PrivateTaskService {
         for (PrivateTask task : repository.findOwned(userId, keyword, status, dueFrom, dueTo)) {
             result.add(new MyTaskView(task.id(), "PRIVATE", task.title(), task.requirement(), task.dueAt(),
                     task.status(), task.progressPercent(), null, null, task.version(), task.createdAt(),
-                    deadlineState(task.dueAt(), task.status()),null,null,null,task.progressMode(),task.lastEditVersion()));
+                    deadlineState(task.dueAt(), task.status()),null,null,null,task.progressMode(),task.lastEditVersion(),task.dueDate()));
         }
         for (PrivateTaskRepository.MyTaskItem task : repository.findAssignedShared(userId, keyword, status, dueFrom, dueTo)) {
             result.add(new MyTaskView(task.id(), task.source(), task.title(), task.requirement(), task.dueAt(),
                     task.status(), task.progressPercent(), task.spaceId(), task.spaceName(), null, task.createdAt(),
-                    deadlineState(task.dueAt(), task.status()),null,null,null,task.progressMode(),null));
+                    deadlineState(task.dueAt(), task.status()),null,null,null,task.progressMode(),null,task.dueDate()));
         }
         result.sort(Comparator.comparing(MyTaskView::dueAt, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(MyTaskView::createdAt).thenComparing(MyTaskView::id));
@@ -215,10 +216,10 @@ public class PrivateTaskService {
     public record MyTaskView(String id, String source, String title, String requirement, Instant dueAt,
                              ExecutionStatus status, Integer progressPercent, String spaceId, String spaceName,
                              Long version, Instant createdAt, String deadlineState,
-                             Long personalVersion,Integer teamSize,Integer teamDone,String progressMode,Long lastEditVersion) {
+                             Long personalVersion,Integer teamSize,Integer teamDone,String progressMode,Long lastEditVersion,java.time.LocalDate dueDate) {
         public MyTaskView(String id,String source,String title,String requirement,Instant dueAt,ExecutionStatus status,
                           Integer progress,String space,String name,Long version,Instant created,String deadline) {
-            this(id,source,title,requirement,dueAt,status,progress,space,name,version,created,deadline,null,null,null,"MANUAL",null);
+            this(id,source,title,requirement,dueAt,status,progress,space,name,version,created,deadline,null,null,null,"MANUAL",null,null);
         }
     }
 }

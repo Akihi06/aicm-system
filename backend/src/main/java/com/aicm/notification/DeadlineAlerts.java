@@ -87,11 +87,11 @@ public class DeadlineAlerts {
                 args.addAll(batch.get(user));
                 String placeholders=String.join(",",Collections.nCopies(batch.get(user).size(),"?"));
                 var rows=db.query("""
-                    SELECT CASE WHEN u.reminder_details=1 THEN COALESCE(p.title,t.title) END AS label,d.due_at
+                    SELECT CASE WHEN u.reminder_details=1 THEN COALESCE(p.title,t.title) END AS label,d.due_at,COALESCE(p.due_date,t.due_date) AS due_date
                     """ + VISIBLE + """
                     AND u.status='ACTIVE' AND u.reminder_email=1 AND u.recovery_email=?
                     AND d.notification_id IN (""" + placeholders + ") ORDER BY d.due_at,d.notification_id",
-                    (r,index)->new ReminderDigest.Entry(r.getString("label"),r.getTimestamp("due_at").toInstant()),args.toArray());
+                    (r,index)->new ReminderDigest.Entry(r.getString("label"),r.getTimestamp("due_at").toInstant(),r.getObject("due_date",java.time.LocalDate.class)),args.toArray());
                 if(!rows.isEmpty()) email.sendReminder(address,ReminderDigest.build(rows,Instant.now()));
             }catch(org.springframework.mail.MailException ignored){
                 org.slf4j.LoggerFactory.getLogger(getClass()).warn("Deadline mail unavailable. In-app reminders retained.");

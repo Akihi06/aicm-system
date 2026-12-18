@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { confirmAction } from './confirmAction'
+import { onUnmounted } from 'vue'
+import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { useAccountStore } from '../stores/account'
 import * as spaceApi from '../api/collaboration'
 import * as gov from '../api/governance'
@@ -29,6 +31,15 @@ const active = ref(''),
   message = ref(''),
   error = ref(''),
   busy = ref(false)
+const selfSpace = computed(() => form.targetType === 'SPACE' && !!auth.account &&
+  spaces.value.some(s => s.id === form.spaceId && s.adminId === auth.account?.id))
+const dirty = () => !!(form.description || attachment.value || reason.value || appealFile.value)
+onBeforeRouteLeave(() => !dirty() || confirmAction('放弃尚未提交的内容？','离开后，举报或申诉的文字和附件将丢失。','放弃并离开'))
+function warn(event: BeforeUnloadEvent) {
+  if (dirty()) { event.preventDefault(); event.returnValue = true }
+}
+onMounted(() => window.addEventListener('beforeunload', warn))
+onUnmounted(() => window.removeEventListener('beforeunload', warn))
 const names: Record<string, string> = {
   ILLEGAL: '违法违规',
   HARASSMENT: '骚扰攻击',
@@ -149,7 +160,9 @@ function appeal() {
   return run(async () => {
     await gov.submitAppeal(active.value, reason.value, appealFile.value)
     active.value = ''
-    message.value = '申诉已提交，由另一位管理员复核。'
+    reason.value = ''
+    appealFile.value = null
+    message.value = '申诉已提交，由另一位管理员复核。复核期间原处置仍然有效。'
     try {
       await reload()
     } catch {
@@ -157,7 +170,8 @@ function appeal() {
     }
   })
 }
-function startAppeal(id: string) {
+async function startAppeal(id: string) {
+  if ((reason.value || appealFile.value) && !await confirmAction('放弃未提交的申诉？','已填写的理由和附件将清空。','放弃申诉')) return
   active.value = id
   reason.value = ''
   appealFile.value = null
@@ -180,6 +194,7 @@ function startAppeal(id: string) {
       <article class="governance-form">
         <h2>提交举报</h2>
         <form @submit.prevent="report">
+          <fieldset :disabled="busy" style="border:0;padding:0;margin:0;min-width:0;display:grid;gap:12px">
           <label
             >相关空间<select required v-model="form.spaceId" @change="run(targets)">
               <option value="">请选择空间</option>
@@ -240,7 +255,10 @@ function startAppeal(id: string) {
               accept="image/png,image/jpeg"
               @change="attachment = file($event)"
           /></label>
-          <button class="primary-button" :disabled="busy || !form.targetId">提交举报</button>
+          <small>期望处理仅供审核参考。系统根据类别、影响范围和同一对象的待审数量计算紧急等级。</small>
+          <p v-if="selfSpace" role="alert">不能举报本人管理的整个空间，请选择其他成员、事项或评论。</p>
+          <button class="primary-button" :disabled="busy || !form.targetId || selfSpace">提交举报</button>
+          </fieldset>
         </form>
       </article>
       <div>
@@ -257,6 +275,7 @@ function startAppeal(id: string) {
             >{{ names[r.report_status] }}<time>{{ new Date(r.created_at).toLocaleString('zh-CN') }}</time>
           </header>
           <p>{{ r.description_text }}</p>
+          <p>期望处理 · {{ r.expected_action === 'NONE' ? '无特别期望' : names[r.expected_action] || '未记录' }}</p>
           <small>{{ names[r.category] }}　举报编号 {{ r.report_id.slice(0, 8) }}</small>
           <p v-if="r.reviewed_at">处理时间　{{ new Date(r.reviewed_at).toLocaleString('zh-CN') }}</p>
           <p v-if="r.actual_action || r.review_reason">
@@ -286,6 +305,7 @@ function startAppeal(id: string) {
           {{ a.report_id.slice(0, 8) }}
         </p>
         <p>原处置　{{ a.result_text }}</p>
+        <small v-if="!a.appeal_status || a.appeal_status === 'PENDING'">申诉不会自动暂停原处置。</small>
         <p v-if="a.appeal_reason">复核理由　{{ a.appeal_reason }}</p>
         <p v-if="a.appeal_status">
           {{
@@ -306,7 +326,7 @@ function startAppeal(id: string) {
               @change="appealFile = file($event)"
           /></label>
           <div>
-            <button type="button" @click="active = ''">取消</button
+            <button type="button" @click="startAppeal('')">取消</button
             ><button class="primary-button" :disabled="busy">提交申诉</button>
           </div>
         </form>

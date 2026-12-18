@@ -43,9 +43,9 @@ export const usePrivateTasksStore = defineStore('privateTasks', {
         this.error = '操作已保存，但列表未能更新。请刷新页面，无需再次提交。'
       }
     },
-    async create(input: Parameters<typeof api.createPrivateTask>[0]) {
+    async create(input: Parameters<typeof api.createPrivateTask>[0], submit?: Parameters<typeof api.createPrivateTask>[1]) {
       await this.run(async () => {
-        await api.createPrivateTask(input)
+        await api.createPrivateTask(input, submit)
         await this.refreshAfterSave()
       })
     },

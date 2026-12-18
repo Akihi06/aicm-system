@@ -9,6 +9,7 @@ import { emailStatus } from './api/account'
 const auth = useAccountStore()
 const router = useRouter()
 const route = useRoute()
+const reconnect = () => window.location.reload()
 const suggestEmail = ref(false)
 watch(() => auth.account?.id, async id => {
   suggestEmail.value = false
@@ -171,6 +172,11 @@ async function logout() {
       <RouterLink to="/account">去绑定</RouterLink>
       <button type="button" class="auth-text-action" @click="suggestEmail = false">稍后再说</button>
     </aside>
-    <RouterView :key="(route.path === '/collaboration' ? route.path : route.fullPath) + ':' + sessionVersion" />
+    <main v-if="!route.matched.length" class="desk" role="status">
+      <h2>正在连接 AICM…</h2>
+      <p>首次进入可能需要稍等。若长时间没有响应，请检查网络后重试。</p>
+      <button type="button" class="ghost-button" @click="reconnect">重新连接</button>
+    </main>
+    <RouterView v-else :key="(route.path === '/collaboration' ? route.path : route.fullPath) + ':' + sessionVersion" />
   </div>
 </template>

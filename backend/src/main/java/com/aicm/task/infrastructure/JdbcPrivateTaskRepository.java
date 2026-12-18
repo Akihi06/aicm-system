@@ -74,9 +74,9 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
     public boolean updateContent(String taskId, String ownerId, long expectedVersion, String title,
                                  String requirement, Instant dueAt, Instant updatedAt) {
         return jdbc.update("""
-                UPDATE private_tasks SET title=?, requirement_text=?, due_at=?, last_edit_version=version+1, version=version+1, updated_at=?
+                UPDATE private_tasks SET title=?, requirement_text=?, due_date=IF(due_at <=> ?,due_date,NULL), due_at=?, last_edit_version=version+1, version=version+1, updated_at=?
                 WHERE task_id=? AND owner_id=? AND version=?
-                """, title, requirement, timestamp(dueAt), timestamp(updatedAt), taskId, ownerId, expectedVersion) == 1;
+                """, title, requirement, timestamp(dueAt), timestamp(dueAt), timestamp(updatedAt), taskId, ownerId, expectedVersion) == 1;
     }
 
     @Override public int resumePercent(String taskId,String ownerId) {
@@ -106,7 +106,7 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
     public List<MyTaskItem> findAssignedShared(String userId, String keyword, ExecutionStatus status,
                                                Instant dueFrom, Instant dueTo) {
         StringBuilder sql = new StringBuilder("""
-                SELECT t.task_id,t.title,t.requirement_text,t.due_at,te.execution_status,t.space_id,
+                SELECT t.task_id,t.title,t.requirement_text,t.due_at,t.due_date,te.execution_status,t.space_id,
                        s.name AS space_name,t.created_at,te.progress_mode,CASE te.execution_status WHEN 'NOT_STARTED' THEN 0
                         WHEN 'COMPLETED' THEN 100 ELSE te.progress_percent END AS progress_percent
                 FROM shared_tasks t
@@ -156,7 +156,7 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
                 result.getInt("progress_percent"), ExecutionStatus.valueOf(result.getString("task_status")),
                 TaskSource.valueOf(result.getString("source_type")), result.getLong("version"),
                 instant(result, "created_at"), instant(result, "updated_at"),result.getString("progress_mode"),
-                result.getObject("last_edit_version")==null?result.getLong("version"):result.getLong("last_edit_version"));
+                result.getObject("last_edit_version")==null?result.getLong("version"):result.getLong("last_edit_version"),result.getObject("due_date",java.time.LocalDate.class));
     }
 
     private MyTaskItem sharedTaskItem(ResultSet result, int row) throws SQLException {
@@ -164,7 +164,7 @@ public class JdbcPrivateTaskRepository implements PrivateTaskRepository {
                 result.getString("task_id"), "SHARED", result.getString("title"),
                 result.getString("requirement_text"), instant(result, "due_at"),
                 ExecutionStatus.valueOf(result.getString("execution_status")), result.getObject("progress_percent", Integer.class),
-                result.getString("space_id"), result.getString("space_name"), instant(result, "created_at"),result.getString("progress_mode"));
+                result.getString("space_id"), result.getString("space_name"), instant(result, "created_at"),result.getString("progress_mode"),result.getObject("due_date",java.time.LocalDate.class));
     }
 
     private static Timestamp timestamp(Instant value) {

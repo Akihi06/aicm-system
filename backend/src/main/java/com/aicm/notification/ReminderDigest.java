@@ -5,13 +5,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 public record ReminderDigest(List<Line> items, int more) {
-    public record Entry(String title, Instant due) {}
+    public record Entry(String title, Instant due, LocalDate day) { public Entry(String title,Instant due){ this(title,due,null); } }
     public record Line(String title, String deadline, String relative) {}
     private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(ZoneId.of("Asia/Shanghai"));
     static ReminderDigest build(List<Entry> rows, Instant now) {
         if(rows.stream().anyMatch(row->row.title()==null)) return new ReminderDigest(List.of(),0);
-        var lines=rows.stream().limit(8).map(row->new Line(label(row.title()),FORMAT.format(row.due()),
+        var lines=rows.stream().limit(8).map(row->new Line(label(row.title()),row.day()==null ? FORMAT.format(row.due()) : row.day()+" 当天截止",
                 relative(now,row.due()))).toList();
         return new ReminderDigest(lines,rows.size()-lines.size());
     }

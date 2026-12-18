@@ -16,12 +16,12 @@ public class TaskPageQuery {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final String BASE = """
         FROM (
-          SELECT task_id,'PRIVATE' AS origin,title,requirement_text,due_at,task_status AS state,
+          SELECT task_id,'PRIVATE' AS origin,title,requirement_text,due_at,due_date,task_status AS state,
                  progress_percent,NULL AS space_id,NULL AS space_name,version,created_at,
                  NULL AS personal_version,NULL AS team_size,NULL AS team_done,progress_mode,COALESCE(last_edit_version,version) AS last_edit_version
             FROM private_tasks WHERE owner_id=:user
           UNION ALL
-          SELECT t.task_id,'SHARED',t.title,t.requirement_text,t.due_at,e.execution_status,
+          SELECT t.task_id,'SHARED',t.title,t.requirement_text,t.due_at,t.due_date,e.execution_status,
                  CASE e.execution_status WHEN 'NOT_STARTED' THEN 0 WHEN 'COMPLETED' THEN 100 ELSE e.progress_percent END,
                  t.space_id,s.name,t.version,t.created_at,e.version,
                  (SELECT COUNT(*) FROM task_executors team WHERE team.task_id=t.task_id),
@@ -147,6 +147,6 @@ public class TaskPageQuery {
                 rs.getString("requirement_text"), due, status, rs.getObject("progress_percent",Integer.class),
                 rs.getString("space_id"), rs.getString("space_name"), rs.getObject("version", Long.class),
                 rs.getTimestamp("created_at").toInstant(), deadline,rs.getObject("personal_version",Long.class),
-                rs.getObject("team_size",Integer.class),rs.getObject("team_done",Integer.class),rs.getString("progress_mode"),rs.getObject("last_edit_version",Long.class));
+                rs.getObject("team_size",Integer.class),rs.getObject("team_done",Integer.class),rs.getString("progress_mode"),rs.getObject("last_edit_version",Long.class),rs.getObject("due_date",LocalDate.class));
     }
 }

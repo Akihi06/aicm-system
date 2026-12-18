@@ -32,13 +32,13 @@ public final class AiModels {
                             String imageMediaType, String title, String requirement, Instant dueAt,
                             List<String> personHints, List<String> uncertainFields,
                             Map<String, String> evidence, String status, String formalTaskId,
-                            String formalTaskType, long version, Instant createdAt, Instant updatedAt) { }
+                            String formalTaskType, long version, Instant createdAt, Instant updatedAt, LocalDate dueDate) { }
     public record SuggestionView(String id, String inputId, String targetTaskId, String targetTaskType,
                                  long baseVersion, String proposedTitle, String proposedRequirement,
                                  Instant proposedDueAt, List<String> changedFields,
                                  Map<String, String> evidence, String status, long version,
-                                 Instant createdAt, Instant updatedAt) { }
+                                 Instant createdAt, Instant updatedAt, LocalDate dueDate) { }
     public record ConfirmedTask(String draftId, String taskId, String taskType) { }
-    public record BatchResult(String batchId, List<ConfirmedTask> tasks) { }
+    public record BatchResult(String batchId, List<ConfirmedTask> tasks, String requestHash) { }
     public record TextInput(String rawContent, LocalDate sourceMessageDate) { }
 }

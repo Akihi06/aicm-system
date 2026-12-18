@@ -52,7 +52,7 @@ class AiWorkflowServiceTest {
             String id = invocation.getArgument(1);
             return Optional.of(new SuggestionView(id, "input-1", "t1", "PRIVATE", 3,
                     "新标题", null, null, List.of("title"), Map.of("title", "标题改为新标题"),
-                    "PENDING", 0, now, now));
+                    "PENDING", 0, now, now, null));
         });
 
         var result = service.suggestUpdateImage("u1", "PRIVATE", "t1", image, "image/png", sourceDate);

@@ -113,8 +113,12 @@ const spaceGroups = computed(() => {
     .filter((group) => group.items.length)
 })
 const dueDate = ref('')
+const dueEnd = ref('')
+const inverted = computed(() => !!dueEnd.value && dueDate.value > dueEnd.value)
+const originalDue = ref('')
 const summary = computed(() => [
   { key: '', label: '全部', total: collaboration.tasks.length },
+  { key: 'UNFINISHED', label: '未完成', total: collaboration.tasks.filter(t => t.task.overallStatus !== 'COMPLETED').length },
   {
     key: 'NOT_STARTED',
     label: '未开始',
@@ -151,10 +155,11 @@ const rows = computed(() =>
           .join(' ')
           .toLowerCase()
           .includes(query.value.toLowerCase())) &&
-      (!dueDate.value || (t.task.dueAt && day(Date.parse(t.task.dueAt)) === dueDate.value)) &&
+      (!dueDate.value || (t.task.dueAt && day(Date.parse(t.task.dueAt)) >= dueDate.value)) &&
+      (!dueEnd.value || (t.task.dueAt && day(Date.parse(t.task.dueAt)) <= dueEnd.value)) &&
       (!assignee.value || t.executors.some((e) => e.userId === assignee.value)) &&
       (!status.value ||
-        (status.value === 'OVERDUE'
+        (status.value === 'UNFINISHED' ? t.task.overallStatus !== 'COMPLETED' : status.value === 'OVERDUE'
           ? isOverdue(t)
           : status.value === 'UNASSIGNED'
             ? missing(t)
@@ -170,6 +175,7 @@ function filterBy(id = '', key = '') {
   tab.value = '事项列表'
   query.value = ''
   dueDate.value = ''
+  dueEnd.value = ''
   assignee.value = id
   status.value = key
 }
@@ -524,7 +530,7 @@ async function initDetail() {
   const task = collaboration.selectedTask!.task
   editTaskForm.title = task.title
   editTaskForm.requirement = task.requirement || ''
-  editTaskForm.dueAt = task.dueAt
+  originalDue.value = editTaskForm.dueAt = task.dueAt
     ? new Date(Date.parse(task.dueAt) - new Date(task.dueAt).getTimezoneOffset() * 60000)
         .toISOString()
         .slice(0, 16)
@@ -565,8 +571,9 @@ async function saveTask() {
     title: editTaskForm.title,
     requirement: editTaskForm.requirement,
     clearRequirement: !editTaskForm.requirement,
-    dueAt: editTaskForm.dueAt ? new Date(editTaskForm.dueAt).toISOString() : undefined,
-    clearDueAt: !editTaskForm.dueAt,
+    ...(editTaskForm.dueAt === originalDue.value ? {} : editTaskForm.dueAt
+      ? { dueAt: new Date(editTaskForm.dueAt).toISOString() }
+      : { clearDueAt: true }),
   })
   originalContent.value = JSON.stringify(editTaskForm)
   showTaskEditor.value = dirty()
@@ -693,7 +700,7 @@ function changeSnapshot(value?: string) {
       dueAt: '截止',
       description: '描述',
       name: '名称',
-      executors: '执行人',
+      executors: '执行人', workloads: '工作量',
       executionMode: '执行方式',
       status: '状态',
       automatic: '子任务自动计算', executor: '执行人',
@@ -701,10 +708,15 @@ function changeSnapshot(value?: string) {
       progressPercent: '进度（%）',
       reason: '原因',
     }
+    const member = (id: string) => collaboration.current?.members.find(m => m.userId === id)?.username || '已离开成员 ' + id.slice(0, 4)
+    if (parsed.workloads && typeof parsed.workloads === 'object') {
+      parsed.workloads = Object.entries(parsed.workloads).map(([id, weight]) =>
+        member(id) + ' ' + weight + ' 份').join('、') || '默认等权'
+    }
     return Object.entries(parsed)
       .map(
         ([key, item]) =>
-          `${labels[key] || key}：${item == null ? '无' : key === 'executionMode' ? modes[String(item)] : key === 'dueAt' ? new Date(String(item)).toLocaleString() : key === 'status' ? statusLabels[item as ExecutionStatus] : Array.isArray(item) ? item.map((id) => collaboration.current?.members.find((m) => m.userId === id)?.username || '已离开成员').join('、') : String(item)}`,
+          `${labels[key] || key}：${item == null ? '无' : key === 'executionMode' ? modes[String(item)] : key === 'dueAt' ? new Date(String(item)).toLocaleString() : key === 'status' ? statusLabels[item as ExecutionStatus] : Array.isArray(item) ? item.map(member).join('、') : String(item)}`,
       )
       .join('；')
   } catch {
@@ -902,9 +914,11 @@ function changeSnapshot(value?: string) {
                   {{ m.username }}
                 </option>
               </select>
-              <label>截止日<input type="date" v-model="dueDate" /></label
+              <label>截止起始日<input type="date" v-model="dueDate" /></label>
+              <label>截止结束日<input type="date" v-model="dueEnd" /></label>
+              <span v-if="inverted" role="alert">结束日期不能早于开始日期。</span
               ><button
-                v-if="query || status || assignee || dueDate"
+                v-if="query || status || assignee || dueDate || dueEnd"
                 class="ghost-button"
                 @click="filterBy()"
               >
@@ -949,7 +963,7 @@ function changeSnapshot(value?: string) {
                 <span>{{ item.executors.map((e) => e.username).join('、') }}</span>
                 <span :class="{ error: isOverdue(item) }"
                   >{{
-                    item.task.dueAt
+                    item.task.dueDate ? item.task.dueDate + " 当天截止" : item.task.dueAt
                       ? new Date(item.task.dueAt).toLocaleString('zh-CN', {
                           month: 'numeric',
                           day: 'numeric',
@@ -1076,7 +1090,7 @@ function changeSnapshot(value?: string) {
                 {{
                   collaboration.selectedTask.task.executionMode === 'MULTI' ? '多人分别完成' : '一人负责'
                 }}　{{
-                  collaboration.selectedTask.task.dueAt
+                  collaboration.selectedTask.task.dueDate ? collaboration.selectedTask.task.dueDate + " 当天截止" : collaboration.selectedTask.task.dueAt
                     ? '截止 ' + new Date(collaboration.selectedTask.task.dueAt).toLocaleString()
                     : '无截止时间'
                 }}
@@ -1124,7 +1138,8 @@ function changeSnapshot(value?: string) {
               >
                 <label>标题<input v-model.trim="editTaskForm.title" required maxlength="100" /></label
                 ><label>要求<textarea v-model.trim="editTaskForm.requirement" maxlength="2000" /></label
-                ><label>截止时间<input v-model="editTaskForm.dueAt" type="datetime-local" /></label
+                ><small v-if="collaboration.selectedTask.task.dueDate && editTaskForm.dueAt === originalDue">按天截止，未指定时刻。下方为提醒时间边界。</small>
+                <label>截止时间<input v-model="editTaskForm.dueAt" type="datetime-local" /></label
                 ><button class="primary-button">保存事项内容</button>
               </form>
               <form

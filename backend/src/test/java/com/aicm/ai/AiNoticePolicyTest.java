@@ -67,8 +67,13 @@ class AiNoticePolicyTest {
         assertThat(AiNoticePolicy.draft(draft,"后天上午九点四十五分前提交",date,true).dueAt()).isEqualTo("2026-12-16T09:45+08:00");
         assertThat(AiNoticePolicy.draft(draft,"2027-01-01 18:25前交付",date,true).dueAt()).isEqualTo("2027-01-01T18:25+08:00");
     }
+    @Test void dateOnlyDoesNotInventAClock() {
+        assertThat(AiNoticePolicy.draft(draft,"日期为12月20日",date,true).dueAt()).isEqualTo("2026-12-20");
+        assertThat(AiNoticePolicy.draft(draft,"12月20日23:59:59截止",date,true).dueAt()).contains("T23:59:59");
+    }
+
     @Test void doNotBorrowAnotherTime() {
-        for (String source : List.of("上午八点开会，晚上九点交稿","未定","另行通知","日期为12月20日")) {
+        for (String source : List.of("上午八点开会，晚上九点交稿","未定","另行通知")) {
             assertThat(AiNoticePolicy.draft(draft,source,date,true).dueAt()).isEqualTo(draft.dueAt());
         }
         assertThat(AiNoticePolicy.draft(draft,"明天下午三点交稿",date,false).dueAt()).isEqualTo(draft.dueAt());

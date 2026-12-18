@@ -13,7 +13,7 @@ export interface Space { deputy?: boolean; adminId: string; creatorName?: string
 export interface SpaceMember { deputy?: boolean; id: string; spaceId: string; userId: string; username: string; role: SpaceRole; joinedAt: string }
 export interface SpaceDetails { space: Space; members: SpaceMember[] }
 export interface Invitation { id: string; spaceId: string; spaceName: string; inviteeId:string; inviteeUsername: string; message?: string; status: string; createdAt: string }
-export interface SharedTask { lastEditVersion?: number; id: string; creatorId: string; spaceId: string; title: string; requirement?: string; dueAt?: string; executionMode: ExecutionMode; overallStatus: ExecutionStatus; version: number; createdAt: string; updatedAt: string }
+export interface SharedTask { lastEditVersion?: number; id: string; creatorId: string; spaceId: string; title: string; requirement?: string; dueAt?: string; dueDate?: string; executionMode: ExecutionMode; overallStatus: ExecutionStatus; version: number; createdAt: string; updatedAt: string }
 export interface TaskExecutor { progressMode?:import('./privateTasks').ProgressMode; workload?: number; suspended?: boolean; progressPercent: number | null; taskId: string; userId: string; username: string; status: ExecutionStatus; version: number }
 export interface TaskDetails { averageProgress: number | null; task: SharedTask; executors: TaskExecutor[]; deadlineDisplayState: 'NONE' | 'OVERDUE' | 'DUE_SOON' | 'NORMAL' }
 export interface TaskComment { replyTo?: string; id: string; authorId: string; authorUsername: string; content: string; createdAt: string }
@@ -49,7 +49,7 @@ export const respondInvitation = (id: string, accept: boolean) => request<Invita
 
 export const listTasks = (spaceId: string) => request<TaskDetails[]>(`/api/v1/spaces/${spaceId}/tasks`)
 export const getTask = (id: string) => request<TaskDetails>(`/api/v1/tasks/${id}`)
-export const createTask = (input: { spaceId: string; title: string; requirement?: string; dueAt?: string; executionMode: ExecutionMode; executorIds: string[]; workloads?: Record<string,number> }) => request<TaskDetails>('/api/v1/tasks', { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify(input) })
+export const createTask = (input: { spaceId: string; title: string; requirement?: string; dueAt?: string; dueDate?: string; executionMode: ExecutionMode; executorIds: string[]; workloads?: Record<string,number> }) => request<TaskDetails>('/api/v1/tasks', { method: 'POST', headers: { 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const updateTask = (task: SharedTask, input: { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<TaskDetails>(`/api/v1/tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version), 'Idempotency-Key': key() }, body: JSON.stringify(input) })
 export const deleteTask = (task: SharedTask) => request<void>(`/api/v1/tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })
 export const replaceExecutors = (task: SharedTask, executorIds: string[], reason: string,executionMode?:ExecutionMode,workloads?:Record<string,number>) => request<TaskDetails>(`/api/v1/tasks/${task.id}/executors`, { method: 'PUT', headers: { 'If-Match': String(task.version) }, body: JSON.stringify({ executorIds, reason,executionMode,workloads }) })

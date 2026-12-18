@@ -162,7 +162,7 @@ class CollaborationServiceTest {
     @Test void stalePersonalVersionOrNewAssignmentRequiresReload() {
         stubAdmin();
         var task = new SharedTask("t","u1","s1","任务",null,null,ExecutionMode.MULTI,
-                ExecutionStatus.IN_PROGRESS,5,now,now,3);
+                ExecutionStatus.IN_PROGRESS,5,now,now,3,null);
         var mine = new TaskExecutor("t","u1","u1",ExecutionStatus.IN_PROGRESS,now,null,2,20,0);
         when(repository.findTask("t")).thenReturn(Optional.of(task));
         when(repository.findExecutor("t","u1")).thenReturn(Optional.of(mine));

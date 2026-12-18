@@ -12,13 +12,14 @@ import java.util.Optional;
 public interface AiWorkflowRepository {
     void insertInput(String id, String ownerId, String type, String text, byte[] image, String mediaType,
                      LocalDate sourceDate, Instant createdAt, Instant expiresAt);
+    void setCalendarDate(String kind, String id, LocalDate day);
     void insertDraft(String id, String inputId, String ownerId, DraftCandidate candidate, Instant dueAt, Instant now);
     List<DraftView> listDrafts(String ownerId);
     Optional<DraftView> findDraft(String ownerId, String draftId);
     boolean updateDraft(String ownerId, String draftId, long version, String title, String requirement,
                         Instant dueAt, String personHintsJson, String uncertaintiesJson, Instant now);
     boolean markDraft(String ownerId, String draftId, String expectedStatus, String nextStatus,
-                      String taskId, String taskType, Instant now);
+                      String taskId, String taskType, Instant now, long version);
     Optional<BatchResult> findBatch(String ownerId, String requestKey);
     void insertBatch(String id, String ownerId, String requestKey, String draftIdsJson, String resultJson, Instant now);
     void insertSuggestion(String id, String inputId, String ownerId, String targetId, String targetType,

@@ -330,7 +330,7 @@ function finishRecovery() {
         class="registration-form"
         @submit.prevent="submitRegistration"
       >
-        <small>账号为 4 至 32 位字母、数字或下划线。密码为 8 至 64 个字符。</small>
+        <small>账号为 4 至 32 位字母、数字或下划线。密码为 15 至 64 个字符。</small>
         <label
           >账号<input
             ref="usernameInput"
@@ -380,7 +380,7 @@ function finishRecovery() {
               id="register-password"
               v-model="registerForm.password"
               required
-              minlength="8"
+              minlength="15"
               maxlength="64"
               :type="passwordVisibility.register ? 'text' : 'password'"
               autocomplete="new-password"
@@ -402,7 +402,7 @@ function finishRecovery() {
               id="register-password-confirmation"
               v-model="registerForm.passwordConfirmation"
               required
-              minlength="8"
+              minlength="15"
               maxlength="64"
               :type="passwordVisibility.registerConfirmation ? 'text' : 'password'"
               autocomplete="new-password"
@@ -525,7 +525,7 @@ function finishRecovery() {
         <label v-else
           >恢复码<input v-model.trim="resetForm.recoveryCode" required autocomplete="off"
         /></label>
-        <small>新密码需要 8 至 64 个字符。重置成功后需重新登录。</small>
+        <small>新密码需要 15 至 64 个字符。重置成功后需重新登录。</small>
         <div class="auth-field">
           <label for="reset-password">新密码</label>
           <div class="password-input">
@@ -533,7 +533,7 @@ function finishRecovery() {
               id="reset-password"
               v-model="resetForm.newPassword"
               required
-              minlength="8"
+              minlength="15"
               maxlength="64"
               :type="passwordVisibility.reset ? 'text' : 'password'"
               autocomplete="new-password"
@@ -555,7 +555,7 @@ function finishRecovery() {
               id="reset-password-confirmation"
               v-model="resetForm.newPasswordConfirmation"
               required
-              minlength="8"
+              minlength="15"
               maxlength="64"
               :type="passwordVisibility.resetConfirmation ? 'text' : 'password'"
               autocomplete="new-password"
@@ -585,7 +585,7 @@ function finishRecovery() {
           <details class="change-settings" :open="!!account.error">
             <summary>修改密码</summary>
             <form @submit.prevent="submitChange">
-              <small>新密码为 8 至 64 个字符。修改后旧会话和旧恢复码将失效。</small>
+              <small>新密码为 15 至 64 个字符。修改后旧会话和旧恢复码将失效。</small>
               <div class="auth-field">
                 <label for="change-old-password">原密码</label>
                 <div class="password-input">
@@ -614,7 +614,7 @@ function finishRecovery() {
                     id="change-new-password"
                     v-model="changeForm.newPassword"
                     required
-                    minlength="8"
+                    minlength="15"
                     maxlength="64"
                     :type="passwordVisibility.changeNew ? 'text' : 'password'"
                     autocomplete="new-password"
@@ -636,7 +636,7 @@ function finishRecovery() {
                     id="change-new-password-confirmation"
                     v-model="changeForm.newPasswordConfirmation"
                     required
-                    minlength="8"
+                    minlength="15"
                     maxlength="64"
                     :type="passwordVisibility.changeConfirmation ? 'text' : 'password'"
                     autocomplete="new-password"

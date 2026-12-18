@@ -330,11 +330,11 @@ public class CollaborationService {
                 repository.findUsername(executor).orElse(""), ExecutionStatus.NOT_STARTED, null, null, 0));
         applyWorkloads(task.id(),executors,workloads);
         change(task.id(), userId, "CREATED", null, Map.of("title", task.title(), "executors", executors,
-                "workloads",workloads==null?Map.of():workloads));
+                "workloads",workloadSummary(workloads)));
         repository.insertIdempotentResult(userId, "CREATE_SHARED_TASK", key, task.id(), now);
         String event = id();
         for (String executor : executors) if (!executor.equals(userId)) notifyOne(executor, event, "TASK", task.id(),
-                Map.of("type", "TASK_ASSIGNED", "taskId", task.id(), "title", task.title()));
+                Map.of("type", "TASK_ASSIGNED", "taskId", task.id(), "title", task.title(), "spaceName",requireSpace(spaceId).name(),"username",repository.findUsername(userId).orElse("空间管理员")));
         return details(task);
     }
 
@@ -398,7 +398,13 @@ public class CollaborationService {
         if (!repository.updateTask(taskId, version, nextTitle, nextRequirement, nextDue, current.overallStatus(), now())) throw versionConflict("事项");
         change(taskId,userId,"CONTENT_UPDATED",new TaskSnapshot(current.title(), current.requirement(), current.dueAt()),
                 new TaskSnapshot(nextTitle, nextRequirement, nextDue));
-        notifyMembers(current.spaceId(),userId,id(),"TASK",taskId,Map.of("type", Objects.equals(nextDue,current.dueAt())?"TASK_UPDATED":"DEADLINE_CHANGED","taskId",taskId,"title",nextTitle));
+        var changes = new java.util.ArrayList<String>();
+        if (!Objects.equals(nextTitle,current.title())) changes.add("标题由「"+current.title()+"」改为「"+nextTitle+"」");
+        if (!Objects.equals(nextRequirement,current.requirement())) changes.add("修改了要求");
+        if (!Objects.equals(nextDue,current.dueAt())) changes.add("截止时间由"+deadlineText(current.dueAt())+"改为"+deadlineText(nextDue));
+        notifyMembers(current.spaceId(),userId,id(),"TASK",taskId,Map.of(
+                "type", Objects.equals(nextDue,current.dueAt())?"TASK_UPDATED":"DEADLINE_CHANGED",
+                "taskId",taskId,"title",nextTitle,"changes",String.join("，",changes)));
         repository.insertIdempotentResult(userId, "UPDATE_SHARED_TASK", key, taskId, now());
         return details(requireTask(taskId));
     }
@@ -440,8 +446,8 @@ public class CollaborationService {
         if(!updated) throw versionConflict("事项");
         change(taskId,userId,"EXECUTORS_REPLACED",Map.of("executors",old.keySet(),"executionMode",task.executionMode(),
                 "previousProgress",old.values().stream().map(e -> e.username()+" "+(e.progressPercent()==null?"进度待填":e.progressPercent()+"%")).collect(java.util.stream.Collectors.joining("、"))),
-                Map.of("executors",next,"executionMode",mode,"reason",reason,"workloads",workloads==null?Map.of():workloads));
-        notifyMembers(task.spaceId(),userId,id(),"TASK",taskId,Map.of("type","TASK_EXECUTORS_CHANGED","taskId",taskId));
+                Map.of("executors",next,"executionMode",mode,"reason",reason,"workloads",workloadSummary(workloads)));
+        notifyMembers(task.spaceId(),userId,id(),"TASK",taskId,Map.of("type","TASK_EXECUTORS_CHANGED","taskId",taskId,"title",task.title(),"changes","更新了分工与工作量"));
         return details(requireTask(taskId));
     }
 
@@ -612,7 +618,22 @@ public class CollaborationService {
         repository.insertChange(new TaskChangeRecord(id(),taskId,userId,repository.findUsername(userId).orElse(""),type,json(before),json(after),now()));}
     private void spaceChange(String spaceId,String userId,String type,Object before,Object after){auditLog.record(userId, type, "SPACE", spaceId);
         repository.insertSpaceChange(new SpaceChangeRecord(id(),spaceId,userId,repository.findUsername(userId).orElse(""),type,json(before),json(after),now()));}
-    private void notifyMembers(String spaceId,String excluded,String event,String targetType,String targetId,Object payload){for(SpaceMember m:repository.findActiveMembers(spaceId))if(!m.userId().equals(excluded))notifyOne(m.userId(),event,targetType,targetId,payload);}
+    private static String deadlineText(Instant at) {
+        return at==null ? "未设置" : java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                .withZone(java.time.ZoneId.of("Asia/Shanghai")).format(at);
+    }
+    private void notifyMembers(String spaceId,String excluded,String event,String targetType,String targetId,Object payload){
+        Object enriched = payload;
+        if (payload instanceof Map<?,?> fields) {
+            var details = new java.util.LinkedHashMap<String,Object>();
+            fields.forEach((k,v) -> details.put(k.toString(),v));
+            details.putIfAbsent("spaceName",requireSpace(spaceId).name());
+            details.put("username",repository.findUsername(excluded).orElse("空间成员"));
+            enriched = details;
+        }
+        for(SpaceMember m:repository.findActiveMembers(spaceId))
+            if(!m.userId().equals(excluded)) notifyOne(m.userId(),event,targetType,targetId,enriched);
+    }
     private void notifyOne(String recipient,String event,String targetType,String targetId,Object payload){repository.insertNotification(new Notification(id(),recipient,event,"UNREAD",null,targetType,targetId,json(payload),now()));}
     private String json(Object value){if(value==null)return null;try{return objectMapper.writeValueAsString(value);}catch(JsonProcessingException e){throw new IllegalStateException(e);}}
     private Space activeSpace(String id) {
@@ -649,6 +670,11 @@ public class CollaborationService {
 
     private record ProgressSnapshot(ExecutionStatus status,Integer progressPercent) {}
     public record SpaceDetails(Space space,List<SpaceMember> members){}
+    private String workloadSummary(Map<String,Integer> weights) {
+        if (weights==null || weights.isEmpty()) return "默认等权";
+        return weights.entrySet().stream().map(entry -> repository.findUsername(entry.getKey()).orElse("已离开成员")
+                + " " + entry.getValue() + " 份").collect(java.util.stream.Collectors.joining("、"));
+    }
     private void applyWorkloads(String task,List<String> ids,Map<String,Integer> weights) {
         if(weights==null) return;
         if(!weights.keySet().equals(new HashSet<>(ids)) ||

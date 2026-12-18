@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AccountService {
-    private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MIN_PASSWORD_LENGTH = 15;
     private static final int MAX_PASSWORD_LENGTH = 64;
     private static final Set<String> COMMON_PASSWORDS = Set.of(
             "12345678", "123456789", "1234567890", "123456789012345",

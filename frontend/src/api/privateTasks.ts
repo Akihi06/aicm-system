@@ -1,3 +1,4 @@
+import { createOnce, UnknownResult } from './createOnce'
 import { sessionFetch } from './session'
 import type { ExecutionStatus } from './collaboration'
 import { csrfHeaders } from './csrf'
@@ -20,6 +21,7 @@ export interface PrivateTask {
   title: string
   requirement?: string
   dueAt?: string
+  dueDate?: string
   progressPercent: number
   status: ExecutionStatus
   source: 'MANUAL' | 'AI_CONFIRMED'
@@ -36,6 +38,7 @@ export interface MyTask {
   title: string
   requirement?: string
   dueAt?: string
+  dueDate?: string
   status: ExecutionStatus
   personalVersion?: number
   teamSize?: number
@@ -56,6 +59,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     credentials: 'include',
     headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init?.method), ...init?.headers },
   })
+  if (response.status >= 500 && init?.method === "POST" && url === "/api/v1/private-tasks") throw new UnknownResult("服务暂时不可用，请稍后重试")
   if (!response.ok) {
     const error = await response.json().catch(() => ({})) as { message?: string }
     throw new Error(error.message || `请求失败：${response.status}`)
@@ -102,7 +106,7 @@ export const taskPage = (input: TaskQuery, poll = false) =>
   })
 export const privateDetail = (id: string) =>
   request<PrivateTask>('/api/v1/private-tasks/' + encodeURIComponent(id))
-export const createPrivateTask = (input: ProgressInput & { title: string; requirement?: string; dueAt?: string }) => request<PrivateTask>('/api/v1/private-tasks', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(input) })
+export const createPrivateTask = (input: ProgressInput & { title: string; requirement?: string; dueAt?: string }, submit = createOnce()) => submit(JSON.stringify(input), key => request<PrivateTask>('/api/v1/private-tasks', { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(input) }))
 export const updatePrivateTask = (task: MyTask, input: ProgressInput & { title?: string; requirement?: string; clearRequirement?: boolean; dueAt?: string; clearDueAt?: boolean }) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(input) })
 export const updatePrivateProgress = (task: MyTask, progressPercent: ProgressChange) => request<PrivateTask>(`/api/v1/private-tasks/${task.id}/progress`, { method: 'PATCH', headers: { 'If-Match': String(task.version) }, body: JSON.stringify(typeof progressPercent === 'object' ? progressPercent : progressPercent === 'RESTORE' ? { restore: true } : { progressPercent }) })
 export const deletePrivateTask = (task: MyTask) => request<void>(`/api/v1/private-tasks/${task.id}?confirmed=true`, { method: 'DELETE', headers: { 'If-Match': String(task.version) } })

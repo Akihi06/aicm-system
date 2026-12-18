@@ -102,7 +102,7 @@ function title(item: Notification) {
   const p = payload(item)
   return (
     p.message ||
-    [labels[p.type] || '协作信息有更新', p.username, p.title || p.spaceName].filter(Boolean).join(' · ')
+    [labels[p.type] || '协作信息有更新', p.spaceName, p.username, p.title, p.changes].filter(Boolean).join(' · ')
   )
 }
 let revision = 0

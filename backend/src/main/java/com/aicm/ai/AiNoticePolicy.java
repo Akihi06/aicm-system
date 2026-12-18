@@ -148,6 +148,13 @@ final class AiNoticePolicy {
     private static final Pattern GROUP_SUBJECT = Pattern.compile(
             "(?:^|[，。！：\\s]|请)((?:各(?:小)?组|每(?:个)?(?:小)?组)(?:组长|负责人|代表))(?=在|于|须|需|务必|负责|提交|完成|上交|上传|[，：\\s]|$)");
 
+    private static String precision(String source, String value) {
+        if (value == null || source == null || CLOCK.matcher(source).find()) return value;
+        if (!Pattern.compile("[0-9]{1,2}月[0-9]{1,2}|[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|明天|后天|今天|周[一二三四五六日天]|星期[一二三四五六日天]").matcher(source).find()) return value;
+        try { return OffsetDateTime.parse(value).withOffsetSameInstant(LOCAL).toLocalDate().toString(); }
+        catch (DateTimeException ignored) { return value; }
+    }
+
     static DraftCandidate draft(DraftCandidate d, String raw, LocalDate date, boolean single) {
         var proof = quotes(d.evidence(),raw);
         var hints = d.personHints() == null ? List.<String>of() : d.personHints().stream()
@@ -188,7 +195,7 @@ final class AiNoticePolicy {
         String scope = single && raw != null ? raw : proof.getOrDefault("dueAt",action);
         Deadline time = deadline(scope, d.dueAt(), date);
         if (time != null) proof.put("dueAt",time.quote());
-        return new DraftCandidate(d.title(), time == null ? d.dueAt() : time.iso(), d.requirement(),
+        return new DraftCandidate(d.title(), time == null ? precision(scope, d.dueAt()) : time.iso(), d.requirement(),
                 hints, d.uncertainFields(), proof);
     }
 
@@ -209,12 +216,12 @@ final class AiNoticePolicy {
             // Image models sometimes put the deadline sentence under the wrong evidence key.
             String source = raw == null ? proof.getOrDefault("dueAt",scope) : raw;
             Deadline time = deadline(source, c.dueAt(), date);
-            String iso = time == null ? c.dueAt() : time.iso();
+            String iso = time == null ? precision(source, c.dueAt()) : time.iso();
             if (time != null) proof.put("dueAt",time.quote());
             if (iso != null && !iso.isBlank()) {
                 try {
-                    var instant = OffsetDateTime.parse(iso).toInstant();
-                    if (!instant.toString().equals(current.get("dueAt"))) {
+                    String normalized = iso.length()==10 ? LocalDate.parse(iso).toString() : OffsetDateTime.parse(iso).toInstant().toString();
+                    if (!normalized.equals(current.get("dueAt"))) {
                         fields.add("dueAt");
                         due = iso;
                     }

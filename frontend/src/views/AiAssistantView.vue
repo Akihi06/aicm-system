@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { createOnce } from '../api/createOnce'
+const confirmOnce = createOnce()
+const confirming = ref(false)
 import { onBeforeRouteLeave } from 'vue-router'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -120,7 +123,7 @@ async function loadChanges() {
 function resume(change: AiSuggestion) {
   targetSearch.value = ''
   targetKey.value = change.targetTaskType + ':' + change.targetTaskId
-  suggestion.value = { ...change, proposedDueAt: localDate(change.proposedDueAt) }
+  suggestion.value = { ...change, proposedDueAt: change.dueDate || localDate(change.proposedDueAt) }
   selectedFields.value = [...change.changedFields]
   error.value = message.value = ''
 }
@@ -191,6 +194,7 @@ async function run(action: () => Promise<void>, analyze = false) {
   if (loading.value) return
   loading.value = true
   destinationLink.value = ''
+  confirming.value = false
   analyzing.value = analyze
   if (analyze) {
     activeJob.value = crypto.randomUUID()
@@ -208,6 +212,10 @@ async function run(action: () => Promise<void>, analyze = false) {
     }
     expired.value = e instanceof ai.AiSessionExpired
     error.value = e instanceof Error ? e.message : 'AI请求失败'
+    if (mode.value === 'CREATE' && /草稿已.*更新|草稿已被处理|草稿状态已变化/.test(error.value)) {
+      confirming.value = true
+      await compareDrafts().catch(() => { reviewChanges.value = ['暂时无法比较，请重试。'] })
+    }
   } finally {
     clearInterval(interval)
     activeJob.value = ''
@@ -222,7 +230,11 @@ function localDate(value?: string) {
   const offset = date.getTimezoneOffset() * 60000
   return new Date(date.getTime() - offset).toISOString().slice(0, 19)
 }
+function useTime(value?: string) {
+  return value ? value + 'T00:00' : ''
+}
 function instant(value?: string) {
+  if (value?.length === 10) return value
   if (!value) return undefined
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toISOString()
@@ -239,7 +251,7 @@ async function saveEdits(d: AiDraft) {
     personHints: d.personHints,
     uncertainFields: d.uncertainFields,
   })
-  Object.assign(d, saved, { dueAt: localDate(saved.dueAt) })
+  Object.assign(d, saved, { dueAt: saved.dueDate || localDate(saved.dueAt) })
   originals.set(d.id, JSON.stringify(d))
 }
 async function loadDrafts() {
@@ -248,11 +260,11 @@ async function loadDrafts() {
   for (const item of incoming) {
     picks[item.id] ??= { mode: 'SINGLE', extra: [], mapping: Object.create(null) }
     if (item.status === 'PENDING' && edits.has(item.id)) continue
-    const normalized = { ...item, dueAt: localDate(item.dueAt) }
+    const normalized = { ...item, dueAt: item.dueDate || localDate(item.dueAt) }
     originals.set(item.id, JSON.stringify(normalized))
   }
   drafts.value = incoming.map((d) =>
-    d.status === 'PENDING' && edits.has(d.id) ? edits.get(d.id)! : { ...d, dueAt: localDate(d.dueAt) },
+    d.status === 'PENDING' && edits.has(d.id) ? edits.get(d.id)! : { ...d, dueAt: d.dueDate || localDate(d.dueAt) },
   )
   selected.value = selected.value.filter((id) =>
     drafts.value.some((d) => d.id === id && d.status === 'PENDING'),
@@ -425,9 +437,37 @@ function duplicateTitles() {
   }
   return [...duplicates]
 }
+const reviewChanges = ref<string[]>([])
+async function compareDrafts() {
+  const incoming = await ai.listDrafts()
+  const revised = incoming.filter(item => selected.value.includes(item.id) &&
+      drafts.value.some(old => old.id === item.id && old.version !== item.version))
+  reviewChanges.value = revised.map(item => {
+    const from = drafts.value.find(d => d.id === item.id)!
+    const to = item.status !== 'PENDING' ? '已处理' : [item.title, item.requirement, item.dueDate || localDate(item.dueAt)].filter(Boolean).join(' · ')
+    return [from.title, from.requirement, from.dueAt].filter(Boolean).join(' · ') + ' → ' + to
+  })
+}
+async function refreshSelection() {
+  if (!(await confirmAction('重新载入所选草稿？','将用最新内容替换所选草稿，保留其他输入。请检查人选和截止时间后再次确认。','载入最新版'))) return
+  await run(async () => {
+    const incoming = await ai.listDrafts()
+    drafts.value = drafts.value.flatMap(d => {
+      if (!selected.value.includes(d.id)) return [d]
+      const item = incoming.find(x => x.id === d.id && x.status === 'PENDING')
+      if (!item) return []
+      const normalized = { ...item, dueAt: item.dueDate || localDate(item.dueAt) }
+      originals.set(d.id, JSON.stringify(normalized))
+      return [normalized]
+    })
+    selected.value = selected.value.filter(id => drafts.value.some(d => d.id === id))
+    reviewChanges.value = []
+    message.value = '所选草稿已刷新，请重新核对后再确认。'
+  })
+}
 async function confirmSelected() {
   await run(async () => {
-    const past = drafts.value.find(d => selected.value.includes(d.id) && d.dueAt && Date.parse(d.dueAt) < Date.now())
+    const past = drafts.value.find(d => selected.value.includes(d.id) && d.dueAt && Date.parse(d.dueAt.length===10 ? d.dueAt+'T23:59:59.999+08:00' : d.dueAt) < Date.now())
     if (past) throw new Error('「' + past.title + '」截止时间已过，请修改或清空后再创建。')
     const unresolved = drafts.value.filter(
       (d) => selected.value.includes(d.id) && d.uncertainFields.length,
@@ -455,7 +495,9 @@ async function confirmSelected() {
     for (const d of drafts.value.filter((d) => selected.value.includes(d.id))) {
       if (isEdited(d)) await saveEdits(d)
     }
+    confirming.value = true
     const result = await ai.confirmDrafts({
+      versions: Object.fromEntries(chosenDrafts.value.map(d => [d.id, d.version])),
       draftIds: selected.value,
       destination: destination.value,
       spaceId: destination.value === 'SHARED' ? spaceId.value : undefined,
@@ -468,7 +510,7 @@ async function confirmSelected() {
               ]),
             )
           : undefined,
-    })
+    }, confirmOnce)
     message.value =
       '已创建 ' +
       result.tasks.length +
@@ -553,7 +595,7 @@ async function apply() {
       dueAt: includes('dueAt') ? instant(current.proposedDueAt) : undefined,
       changedFields: [...selectedFields.value],
     })
-    suggestion.value = { ...saved, proposedDueAt: localDate(saved.proposedDueAt) }
+    suggestion.value = { ...saved, proposedDueAt: saved.dueDate || localDate(saved.proposedDueAt) }
     suggestions.value = suggestions.value.map((x) => (x.id === saved.id ? saved : x))
     await ai.applySuggestion(saved)
     suggestions.value = suggestions.value.filter((x) => x.id !== saved.id)
@@ -601,8 +643,14 @@ async function discard() {
         </div>
       </section>
       <p v-if="error" role="alert" class="workspace-alert">
-        {{ error }} <RouterLink v-if="expired" to="/account">重新登录</RouterLink
-        ><RouterLink v-else-if="mode === 'CREATE'" to="/tasks?create=1">手动新建事项</RouterLink>
+        {{ error }}
+        <template v-if="confirming && reviewChanges.length">
+          <span v-for="(line,i) in reviewChanges" :key="i" style="display:block;overflow-wrap:anywhere">{{ line }}</span>
+          <button class="ghost-button" type="button" :disabled="loading" @click="refreshSelection">核对最新版</button>
+        </template>
+        <RouterLink v-if="confirming && error.includes('结果尚未确定')" to="/tasks">查看事项</RouterLink>
+        <RouterLink v-if="expired" to="/account">重新登录</RouterLink
+        ><RouterLink v-else-if="mode === 'CREATE' && !confirming" to="/tasks?create=1">手动新建事项</RouterLink>
       </p>
       <div v-if="message" class="ai-message" role="status">
         {{ message }}　<RouterLink v-if="destinationLink" :to="destinationLink">查看事项</RouterLink>
@@ -759,10 +807,13 @@ async function discard() {
               ><label
                 >截止时间<input
                   v-model="d.dueAt"
-                  type="datetime-local"
+                  :type="d.dueDate ? 'date' : 'datetime-local'"
                   step="1"
                   :disabled="loading" /></label
-              ><label>具体要求<textarea v-model="d.requirement" :disabled="loading"></textarea></label>
+              ><div v-if="d.dueDate">
+                <small>原通知只有日期，按北京时间当天截止，未指定时刻。</small>
+                <button class="ghost-button" type="button" :disabled="loading" @click="d.dueAt=useTime(d.dueAt); d.dueDate=undefined">补充具体时间</button>
+              </div><label>具体要求<textarea v-model="d.requirement" :disabled="loading"></textarea></label>
               <div v-if="d.personHints.length" class="hint-row">
                 <strong>人员提示</strong>
                 <span v-for="h in d.personHints" :key="h">{{ h }}
@@ -922,10 +973,14 @@ async function discard() {
                     selectedTarget?.dueAt ? new Date(selectedTarget.dueAt).toLocaleString() : '未设置'
                   }}
                 </p>
+                <div v-if="suggestion.dueDate">
+                  <small>当天截止，未指定时刻。</small>
+                  <button class="ghost-button" type="button" @click="suggestion.proposedDueAt=useTime(suggestion.proposedDueAt); suggestion.dueDate=undefined">补充具体时间</button>
+                </div>
                 <input
                   aria-label="建议截止时间"
                   v-model="suggestion.proposedDueAt"
-                  type="datetime-local"
+                  :type="suggestion.dueDate ? 'date' : 'datetime-local'"
                   step="1"
                   :disabled="!selectedFields.includes(field)"
                 />
