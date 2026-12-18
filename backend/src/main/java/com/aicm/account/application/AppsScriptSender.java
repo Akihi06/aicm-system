@@ -1,5 +1,7 @@
 package com.aicm.account.application;
 
+import com.aicm.notification.ReminderDigest;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
@@ -37,14 +39,20 @@ public final class AppsScriptSender {
         return deployment.matches("[A-Za-z0-9_-]{30,256}") && secret.length() >= 32;
     }
 
-    private record Challenge(long time, String nonce, String to, String purpose, String code) {}
+    private record Challenge(long time, String nonce, String to, String purpose, String code,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) ReminderDigest digest) {}
     private record Signed(String payload, String signature) {}
 
     HttpRequest request(String to, EmailChallenges.Purpose purpose, String code)
             throws IOException, GeneralSecurityException {
+        return request(to,purpose,code,null);
+    }
+
+    HttpRequest request(String to, EmailChallenges.Purpose purpose, String code, ReminderDigest digest)
+            throws IOException, GeneralSecurityException {
         if (!configured()) throw new MailSendException("Missing mail configuration");
         var challenge = new Challenge(Instant.now().getEpochSecond(), UUID.randomUUID().toString(),
-                to, purpose.name(), code);
+                to, purpose.name(), code, purpose==EmailChallenges.Purpose.REMINDER?digest:null);
         String payload = mapper.writeValueAsString(challenge);
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
@@ -63,9 +71,13 @@ public final class AppsScriptSender {
     }
 
     void send(String to, EmailChallenges.Purpose purpose, String code) {
+        send(to,purpose,code,null);
+    }
+
+    void send(String to, EmailChallenges.Purpose purpose, String code, ReminderDigest digest) {
         try {
             var handler = HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8);
-            var result = client.send(request(to, purpose, code), handler);
+            var result = client.send(request(to, purpose, code,digest), handler);
             if (result.statusCode() == 302 || result.statusCode() == 303) {
                 URI location = URI.create(result.headers().firstValue("Location").orElse(""));
                 result = client.send(readResult(location), handler);

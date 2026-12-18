@@ -1,5 +1,7 @@
 package com.aicm.account.application;
 
+import com.aicm.notification.ReminderDigest;
+
 import com.aicm.account.application.EmailChallenges.Owner;
 import com.aicm.account.application.EmailChallenges.Purpose;
 import jakarta.annotation.PreDestroy;
@@ -56,17 +58,17 @@ public class EmailRecoveryService {
     public boolean canRemind() {
         return enabled && (demo || !gmail.configured() || reminderRelay);
     }
-    public void sendReminder(String to) {
+    public void sendReminder(String to, ReminderDigest digest) {
         if(!canRemind() || (demo && !to.endsWith("@aicm.test"))) return;
         if(!demo && gmail.configured()) {
-            gmail.send(to,Purpose.REMINDER,"000000");
+            gmail.send(to,Purpose.REMINDER,"000000",digest.items().isEmpty()?null:digest);
             return;
         }
         SimpleMailMessage mail = new SimpleMailMessage();
         mail.setFrom(from);
         mail.setTo(to);
         mail.setSubject("AICM 事项提醒");
-        mail.setText("有事项即将截止或已逾期，请登录 AICM 消息中心查看。可以在提醒设置中关闭邮件。");
+        mail.setText(digest.text());
         if(!demo && brevo.configured()) brevo.send(mail);
         else sender.send(mail);
     }

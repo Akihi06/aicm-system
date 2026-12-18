@@ -78,12 +78,12 @@ onUnmounted(()=>{seq++;clearInterval(timer);window.removeEventListener('beforeun
       <button v-if="canEdit" type="button" class="remove" :disabled="busy||!!editing" @click="remove(row)">删除</button>
     </div>
     <form v-if="canEdit" @submit.prevent="save">
-      <input v-model="title" required maxlength="150" aria-label="子任务标题" placeholder="拆分下一步工作" />
-      <select v-if="shared" v-model="person" aria-label="子任务负责人">
+      <input :disabled="busy || locked" v-model="title" required maxlength="150" aria-label="子任务标题" placeholder="拆分下一步工作" />
+      <select v-if="shared" :disabled="busy || locked" v-model="person" aria-label="子任务负责人">
         <option value="">共同完成</option>
         <option v-for="p in people" :key="p.userId" :value="p.userId">{{ p.username }}</option>
       </select>
-      <button class="primary-button" :disabled="busy || !title.trim()">{{ editing?'保存子任务':'添加子任务' }}</button>
+      <button class="primary-button" :disabled="busy || locked || !title.trim()">{{ editing?'保存子任务':'添加子任务' }}</button>
       <button v-if="dirty()" type="button" @click="edit()">取消</button>
     </form>
     <small v-else-if="!items.length">还没有子任务</small>

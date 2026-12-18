@@ -503,6 +503,7 @@ paths:
               properties:
                 hours: { type: integer, enum: [0, 1, 3, 6, 12, 24, 48] }
                 email: { type: boolean }
+                details: { type: boolean, description: 是否在邮件正文展示标题与截止时间。旧客户端省略时不会开启详情 }
       responses: { "200": { description: 成功 } }
   /notifications/read-all:
     patch:

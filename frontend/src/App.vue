@@ -56,16 +56,6 @@ const icons: Record<string, string> = {
 }
 const collaboration = useCollaborationStore()
 const today = ref(new Date())
-const collapsed = ref(false)
-try {
-  collapsed.value = localStorage.getItem('aicm-collapse-campus') === '1'
-} catch {}
-function togglePhoto() {
-  collapsed.value = !collapsed.value
-  try {
-    localStorage.setItem('aicm-collapse-campus', collapsed.value ? '1' : '0')
-  } catch {}
-}
 const home = computed(() => route.path === '/tasks' && !auth.admin)
 let requestId = 0
 let refreshing = false
@@ -130,7 +120,7 @@ async function logout() {
 </script>
 <template>
   <div :class="{ 'admin-theme': auth.admin, 'signed-in': auth.account }">
-    <header v-if="auth.account" class="mast" :class="{ scenic: home && !collapsed }">
+    <header v-if="auth.account" class="mast" :class="{ scenic: home }">
       <div class="mast-inner">
         <RouterLink class="wordmark" :to="auth.admin ? '/admin' : '/tasks'"
           ><svg
@@ -157,18 +147,16 @@ async function logout() {
           </RouterLink>
         </nav>
         <div class="mast-user">
-          <button v-if="home && collapsed" type="button" class="photo-show" aria-expanded="false" @click="togglePhoto">展开校景</button>
           <RouterLink to="/account" title="账号设置">{{ auth.account.username }}</RouterLink
           ><button type="button" @click="logout">退出</button>
         </div>
       </div>
-      <div v-if="home && !collapsed" class="campus-date">
+      <div v-if="home" class="campus-date">
         <p>
           <b>{{ today.getMonth() + 1 }}</b
           >月<b>{{ today.getDate() }}</b
           >日 <span>{{ today.toLocaleDateString('zh-CN', { weekday: 'long' }) }}</span>
         </p>
-        <div class="photo-tools">
         <a
           class="credit"
           href="https://xcb.scu.edu.cn/xczy/xyfj.htm"
@@ -176,8 +164,6 @@ async function logout() {
           rel="noopener noreferrer"
           >摄影来源 · 四川大学宣传部</a
         >
-        <button type="button" aria-expanded="true" @click="togglePhoto">收起校景</button>
-        </div>
       </div>
     </header>
     <aside v-if="auth.account && suggestEmail && route.path !== '/account'" class="email-reminder">

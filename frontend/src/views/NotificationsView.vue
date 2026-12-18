@@ -209,6 +209,11 @@ onUnmounted(() => {
           <RouterLink v-if="!settings.verified" to="/account">绑定邮箱</RouterLink>
         </label>
         <span v-else>当前提供站内提醒</span>
+        <div v-if="settings.mailAvailable && settings.email && settings.hours">
+          <label><input type="checkbox" v-model="settings.details" /> 邮件正文显示事项标题和截止时间</label>
+          <p v-if="settings.details">示例　「提交课程报告」截止 12 月 20 日 18:00（北京时间） · 剩余 2 小时</p>
+          <p v-else>只提醒有事项即将截止或已逾期，不显示标题和时间。</p>
+        </div>
         <button class="ghost-button" :disabled="saving" @click="preferences(true)">保存提醒设置</button>
       </template>
       <p role="status" v-if="saved">{{ saved }}</p>

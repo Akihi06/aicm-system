@@ -71,3 +71,18 @@ test('reminders use a fixed template and preserve the verification channel', () 
   assert.equal(send(reminder), 'AICM_REJECTED')
   assert.equal(send({purpose: 'RESET'}), 'AICM_SENT')
 })
+
+test('optional digest uses only bounded signed fields, without retaining titles', () => {
+  const {send, sent, props} = relay()
+  const item = {title:'课程报告', deadline:'2027-01-01 18:00', relative:'剩余 2 小时'}
+  const mail = items => send({purpose:'REMINDER', code:'000000', digest:{items,more:2}})
+  for (const bad of [{title:'X\nY'}, {title:'a.test'}, {relative:'other'}, {deadline:'tomorrow'}])
+    assert.equal(mail([{...item,...bad}]), 'AICM_REJECTED')
+  assert.equal(mail(Array(9).fill(item)), 'AICM_REJECTED')
+  assert.equal(mail([item,{...item,relative:'已逾期不足 1 分钟'}]),'AICM_SENT')
+  assert.equal(sent[0][1],'AICM 事项提醒')
+  assert.match(sent[0][2],/课程报告」\n截止 2027-01-01 18:00 · 剩余 2 小时/)
+  assert.match(sent[0][2],/另有 2 项/)
+  assert.match(sent[0][2],/onrender\.com\/notifications/)
+  assert.doesNotMatch(props.get('AICM_LIMIT'),/课程报告/)
+})

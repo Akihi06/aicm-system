@@ -16,17 +16,19 @@ public class DeadlineAlerts {
     private final JdbcTemplate db;
     private final EmailRecoveryService email;
     public DeadlineAlerts(JdbcTemplate db,EmailRecoveryService email){this.db=db;this.email=email;}
-    public record Settings(int hours,boolean email,boolean verified,boolean mailAvailable){}
+    public record Settings(int hours,boolean email,boolean verified,boolean mailAvailable,boolean details){}
     public Settings settings(String user){
         return db.queryForObject("""
-            SELECT reminder_hours,reminder_email,recovery_email IS NOT NULL FROM accounts WHERE account_id=?
-            """,(rs,n)->new Settings(rs.getInt(1),rs.getBoolean(2),rs.getBoolean(3),email.canRemind()),user);
+            SELECT reminder_hours,reminder_email,recovery_email IS NOT NULL,COALESCE(reminder_details,NOT reminder_email) FROM accounts WHERE account_id=?
+            """,(rs,n)->new Settings(rs.getInt(1),rs.getBoolean(2),rs.getBoolean(3),email.canRemind(),rs.getBoolean(4)),user);
     }
-    public Settings save(String user,int hours,boolean mail){
+    public Settings save(String user,int hours,boolean mail,Boolean details){
         if(!Set.of(0,1,3,6,12,24,48).contains(hours) ||
                 (mail && (!email.canRemind() || hours==0 || !settings(user).verified())))
             throw new TaskException("REMINDER",HttpStatus.BAD_REQUEST,"请检查提醒时间或绑定邮箱");
-        db.update("UPDATE accounts SET reminder_hours=?,reminder_email=? WHERE account_id=?",hours,mail,user);
+        // Never turn on title sharing through a legacy client that omitted this choice.
+        db.update("UPDATE accounts SET reminder_hours=?,reminder_email=?,reminder_details=COALESCE(?,reminder_details) WHERE account_id=?",
+                hours,mail,mail?details:null,user);
         return settings(user);
     }
     // Recheck authorization and the current deadline on every read, including unread counts.
@@ -66,18 +68,31 @@ public class DeadlineAlerts {
     @Scheduled(initialDelayString="${aicm.alerts.initial:15000}",fixedDelayString="${aicm.alerts.interval:60000}")
     public void scan(){
         var recipients=new HashMap<String,String>();
+        var batch=new HashMap<String,List<String>>();
         db.query(DUE,rs->{
+            String id=UUID.randomUUID().toString();
             String user=rs.getString(1);
             int added=db.update("""
                 INSERT IGNORE INTO deadline_alerts(notification_id,recipient_id,task_id,origin,due_at,overdue,created_at)
                 VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP(3))
-                """,UUID.randomUUID().toString(),user,rs.getString(4),rs.getString(5),rs.getTimestamp(6),rs.getBoolean(7));
-            if(added==1 && rs.getBoolean(3) && rs.getString(2)!=null) recipients.put(user,rs.getString(2));
+                """,id,user,rs.getString(4),rs.getString(5),rs.getTimestamp(6),rs.getBoolean(7));
+            if(added==1 && rs.getBoolean(3) && rs.getString(2)!=null) {
+                recipients.put(user,rs.getString(2));
+                batch.computeIfAbsent(user,k->new ArrayList<>()).add(id);
+            }
         });
         recipients.forEach((user,address)->{
             try {
-                if(db.queryForObject("SELECT COUNT(*) FROM accounts WHERE account_id=? AND recovery_email=? AND reminder_email=1",
-                        Long.class,user,address)==1) email.sendReminder(address);
+                var args=new ArrayList<Object>(List.of(user,address));
+                args.addAll(batch.get(user));
+                String placeholders=String.join(",",Collections.nCopies(batch.get(user).size(),"?"));
+                var rows=db.query("""
+                    SELECT CASE WHEN u.reminder_details=1 THEN COALESCE(p.title,t.title) END AS label,d.due_at
+                    """ + VISIBLE + """
+                    AND u.status='ACTIVE' AND u.reminder_email=1 AND u.recovery_email=?
+                    AND d.notification_id IN (""" + placeholders + ") ORDER BY d.due_at,d.notification_id",
+                    (r,index)->new ReminderDigest.Entry(r.getString("label"),r.getTimestamp("due_at").toInstant()),args.toArray());
+                if(!rows.isEmpty()) email.sendReminder(address,ReminderDigest.build(rows,Instant.now()));
             }catch(org.springframework.mail.MailException ignored){
                 org.slf4j.LoggerFactory.getLogger(getClass()).warn("Deadline mail unavailable. In-app reminders retained.");
             }

@@ -68,7 +68,7 @@ export const leaveSpace=(id:string)=>request<void>('/api/v1/spaces/'+id+'/leave?
 
 export interface Takeover { id:string; spaceId:string; name:string; applicant:string; username:string; reason:string; reviewAfter:string; eligible:boolean; opinions:{username:string;support:boolean;note:string}[] }
 export interface Succession { mayApply:boolean; pending?:Takeover }
-export interface Reminders { hours:number; email:boolean; verified:boolean; mailAvailable:boolean }
+export interface Reminders { hours:number; email:boolean; verified:boolean; mailAvailable:boolean; details:boolean }
 const pollOptions = {headers:{'X-AICM-Poll':'1'}}
 const spaceUrl = (id:string) => '/api/v1/spaces/'+id
 export const setDeputy = (id:string, user:string, enabled:boolean) =>
