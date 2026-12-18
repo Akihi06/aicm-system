@@ -29,7 +29,7 @@ public class SecurityConfig {
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
                                 WebPages.ROUTES).permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET,
-                                "/index.html", "/assets/**", "/campus/**").permitAll()
+                                "/index.html", "/favicon.ico", "/assets/**", "/campus/**").permitAll()
                         .requestMatchers(
                                 "/api/v1/accounts",
                                 "/api/v1/sessions",
