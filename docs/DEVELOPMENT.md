@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 分别运行前后端 | [Vite](http://localhost:5173) | 本机 MySQL、Java 和 Node.js，可选 Ollama |
 | 容器运行 | [Nginx](http://127.0.0.1:8080/account) | Docker Compose，MySQL 与 Ollama 使用独立数据卷 |
-| 公网体验 | [登录或注册](https://aicm-campus.onrender.com/account) | 浏览器访问，站点使用 Render、TiDB Cloud 和 DeepSeek |
+| 公网体验 | [登录或注册](https://aicm-campus.onrender.com/account) | 体验站已关闭 AI，识别功能可在[自建站点启用](../deploy/cloud.md#启用-deepseek) |
 
 本地和公网使用各自的账号和数据库。请用独立的开发库，避免把真实通知或含个人信息的截图用于测试。邮件服务为可选配置，未配置时可使用恢复码。
 

@@ -7,11 +7,17 @@
 | 使用方式 | 从这里开始 | 数据与 AI |
 | --- | --- | --- |
 | **本地版** | 安装 Docker Desktop，解压源码，Windows 双击 `start-local.cmd`，macOS / Linux 运行 `bash start-local.sh`。[启动说明](docs/DEVELOPMENT.md#本地启动) | 本机 MySQL，按需安装 Ollama 模型 |
-| **公网版** | [直接登录现有站点](https://aicm-campus.onrender.com/account)，或使用下方按钮[自建独立站点](deploy/cloud.md) | 独立 TiDB，按需配置 DeepSeek 和邮件 |
+| **公网体验** | [登录现有站点](https://aicm-campus.onrender.com/account)，体验手动录入、日历与小组协作 | 体验站已关闭 AI 识别 |
+| **公网自建** | 按下表选择模板，或[为已有站点启用 DeepSeek](deploy/cloud.md#启用-deepseek) | 自备 TiDB，按需配置邮件 |
 
-[![一键部署独立公网版到 Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Akihi06/aicm-system)
+### 一键部署公网版
 
-自建前请准备空的 TiDB 数据库 `aicm`。按钮会打开 Render 的配置确认页，首次需填写数据库主机、用户名和密码。新站默认关闭 AI 和发信，账号及数据与体验站分开。
+| 基础版 · 关闭 AI | DeepSeek 版 · 启用 AI |
+| --- | --- |
+| [![部署基础版到 Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Akihi06/aicm-system) | [![部署 DeepSeek 版到 Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Akihi06/aicm-system/tree/deploy-deepseek) |
+| 无需 API 密钥 | 自备 DeepSeek API 密钥，默认全站每天 **50 次**，费用由密钥持有人承担 |
+
+两个按钮都会打开 Render 配置页。请先[准备空的 TiDB 数据库](deploy/cloud.md#建站) `aicm`，按提示填写连接信息。新站的账号和数据独立，邮件默认关闭。密钥只填在自己的 Render 服务中。
 
 ![林溪的「我的事项」以四川大学校园为背景，今天要完成小组选片，接下来要交海报和作品说明](docs/screenshots/agenda.png)
 
@@ -70,7 +76,7 @@
 
 ## 试一条群通知
 
-1. [登录或注册](https://aicm-campus.onrender.com/account)，打开「智能录入」中的「从通知创建」。可以粘贴文字，也可以上传通知截图。
+1. 登录[已启用 DeepSeek 的自建站点](deploy/cloud.md#启用-deepseek)或[配置好 Ollama 的本地版](docs/DEVELOPMENT.md#本地启动)，打开「智能录入」中的「从通知创建」。可以粘贴文字，也可以上传通知截图。
 2. 试试下面这条消息。把「原消息日期」设为今天，点击「生成待确认草稿」。
 
    > 明天下午 6 点前选出 12 张参展照片，每张标注拍摄地点。后天中午 12 点前交海报，文件请导出为 PDF。
