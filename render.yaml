@@ -1,8 +1,8 @@
 services:
   - type: web
-    name: aicm-web
+    name: aicm-deepseek
     runtime: docker
-    branch: main
+    branch: deploy-deepseek
     region: singapore
     plan: free
     autoDeployTrigger: "off"
@@ -16,5 +16,9 @@ services:
         sync: false
       - key: TIDB_PASSWORD
         sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: AICM_AI_DAILY_LIMIT
+        value: "50"
       - key: SPRING_MAIL_TEST_CONNECTION
         value: "false"
