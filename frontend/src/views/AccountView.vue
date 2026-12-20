@@ -123,6 +123,7 @@ onMounted(async () => {
 })
 
 async function submitLogin() {
+  if (account.account || account.loading || !csrfReady.value) return
   try {
     await account.login(loginForm)
     loginForm.password = ''
@@ -190,7 +191,10 @@ function finishRecovery() {
 </script>
 
 <template>
-  <main :class="account.account ? 'desk profile' : 'auth-shell'">
+  <main v-if="account.account && mode === 'login'" class="desk" role="status">
+    <h2>登录成功，正在跳转…</h2>
+  </main>
+  <main v-else :class="account.account ? 'desk profile' : 'auth-shell'">
     <aside v-if="!account.account" class="login-picture">
       <div class="wordmark">
         <svg
