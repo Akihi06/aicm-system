@@ -1,18 +1,28 @@
-# AICM 课程站点
+# 在 Render 自建 AICM 公网站点
 
-本机仍用 Compose 或 Vite、Spring Boot、MySQL 和 Ollama。仓库根目录 Dockerfile 用于独立云端部署，将 Vue 页面打进 Spring Boot，使用 cloud 配置，登录后直接使用智能录入。请勿上传本机数据库、演示邮箱、密码、令牌或本机环境文件。
+[![一键部署独立公网版到 Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Akihi06/aicm-system)
+
+只想体验时可直接[登录现有站点](https://aicm-campus.onrender.com/account)。上方按钮会使用 [main 分支的模板](../render.yaml) 新建独立服务 `aicm-web`。原体验站 `aicm-campus` 使用 `feat/aicm-cloud`。请勿复用它的服务、数据库或凭据。
 
 ## 建站
 
-1. 在 TiDB Cloud Starter 创建独立的 MySQL 兼容免费实例，不开通付费扩容。使用空库 `aicm` 和只管理此库的用户。数据库授权需支持 Flyway 表结构迁移。不要连接 SpaceHub 数据库。
-2. 在 Render 选择此仓库的 `feat/aicm-cloud` 分支，使用根目录 render.yaml 创建免费服务。核对区域、计划、已用额度和费用后再确认。若改用手动 Web Service，选择 Docker、根目录 Dockerfile、免费实例、健康路径 `/actuator/health`，关闭自动发布。
-3. 仅在平台环境变量中填写 `TIDB_HOST`（不含端口）、`TIDB_DATABASE`、`TIDB_USER`、`TIDB_PASSWORD`、`DEEPSEEK_API_KEY`。数据库使用 4000 端口并校验 TLS 主机名。云端 Cookie 要求 HTTPS。若只使用基础功能，可不提供 DeepSeek 密钥，并将 AICM_AI_DAILY_LIMIT 设为 0。
-4. 邮件可单独启用。使用 [Gmail 发信脚本](gmail/README.md) 时在 Render 后端设置 `AICM_SCRIPT_ID` 和 `AICM_MAIL_SECRET`。也可使用 Brevo 已验证的发件地址和 API 密钥，分别设置 `SMTP_FROM` 和 `BREVO_API_KEY`。重新部署后通过 HTTPS 投递。未配置时仍能用恢复码。不要设置演示模式或启用共享测试收件箱。
-5. V12 首次配置超级管理员时，已有库须指定一名在用管理员。新库先注册并核验专用账号归属。用临时环境变量 `AICM_SUPER_ADMIN_USERNAME` 指定该账号，重新部署并核验「管理员管理」后移除变量。仅限一名超级管理员，重启不会覆盖。请勿指定尚未注册或共用口令的账号。
+1. 在 TiDB Cloud 新建空库 `aicm`，为该库创建可执行 Flyway 迁移的专用用户。模板使用 4000 端口并验证 TLS 主机名。
+2. 点击按钮，使用有权访问此仓库的 GitHub 账号连接 Render。私有仓库需授权 [Render GitHub App](https://github.com/apps/render)。若使用自己的仓库，请在 Render 选择 **New → Blueprint**，选择自己的仓库和 `main` 分支。
+3. 按提示填写 `TIDB_HOST`（不含协议和端口）、`TIDB_USER` 和 `TIDB_PASSWORD`。数据库名由模板的 `TIDB_DATABASE` 指定。检查预览只会新建自己的服务，确认区域、费用和资源后再应用。不要将凭据填进 Git 文件、Issue、截图或发布包。
+4. 等待状态变为 Live，在新网址检查 `/actuator/health` 返回 `UP`，再进入 `/account` 注册账号。可运行 `./scripts/check-public.ps1 -BaseUrl https://你的域名` 检查网页与会话接口。新站默认可用基础功能，无需 AI 或邮件密钥。
+5. 如需超级管理员，先注册并核验专用账号归属。临时设置 `AICM_SUPER_ADMIN_USERNAME`，重新部署并核验「管理员管理」后移除该变量。只支持一名超级管理员。
+
+模板将 Vue 页面打入 Spring Boot 镜像，使用 `cloud` 配置。自动发布已关闭，后续代码更新需从自己的服务手动部署。使用前阅读 [Render 按钮说明](https://render.com/docs/deploy-to-render) 和 [免费服务限制](https://render.com/docs/free)。免费实例休眠期间，应用内的定时扫描不会运行，不能保证按时发送提醒。
+
+### 可选邮件
+
+以下配置只保存在自己的服务环境中。SMTP 使用 `SPRING_MAIL_HOST`、`SMTP_PORT`、`SMTP_USERNAME`、`SMTP_PASSWORD` 和 `SMTP_FROM`。按照服务商要求设置 `SMTP_AUTH`、`SMTP_SSL`、`SMTP_STARTTLS`。确认主机支持相应出站端口。模板关闭启动时的强制发信检查，需另行实测收件。
+
+也可选择 [Gmail 中继](gmail/README.md) 或 Brevo（`SMTP_FROM`、`BREVO_API_KEY`）。请只选一个通道。SMTP 和 Brevo 的详情邮件优先链接到 `AICM_PUBLIC_URL`，默认使用 Render 提供的 `RENDER_EXTERNAL_URL`。自定义地址应为 HTTPS 站点根地址。未配置邮件时可用恢复码找回密码。
 
 ### 云端识别
 
-在 Render 的 Environment 中同时维护 DEEPSEEK_API_KEY 和 AICM_AI_DAILY_LIMIT，二者均由站点管理员设置，Blueprint 同步时保留现值。当前公网使用 `-1`，所有已登录用户的识别请求不设每日次数上限。无密钥时请明确设置上限为 0。改动后重新部署，等待新版本上线，检查管理端系统状态并用合成通知验证。CONFIGURED 仅表示配置已启用。
+新站默认关闭识别。需要时，在自己的 Render Environment 中设置 `DEEPSEEK_API_KEY` 和全站每日次数 `AICM_AI_DAILY_LIMIT`（例如 `20`），保存并重新部署。使用合成通知验证，不要上传含个人信息的资料。
 
 ## 管理员权限
 
@@ -22,7 +32,7 @@
 
 ## 额度和数据
 
-全站所有登录用户共享同一项设置。`AICM_AI_DAILY_LIMIT` 设为 `-1` 时保留用量统计，不按次数拦截。设为正整数时按全站每日上限执行，未配置时默认为 20，设为 0 可暂停识别。恢复正整数上限时，当天已累计的请求仍计入上限。管理员可在系统状态页查看生效模式。按北京时间自然日累计请求，服务重启不清零。失败或取消的外发请求也占用次数。次数无法保证金额上限。云端只将主动提交的通知、截图和日期发给 DeepSeek，智能更新还发送目标的标题、要求及截止时间。请使用脱敏资料。账号绑定和找回邮件会向所选邮件服务商（Google 或 Brevo）提供目的邮箱和验证码。
+全站共享识别次数。设为 `-1` 时只统计用量，设为正整数时按北京时间自然日限次，设为 `0` 暂停。重启不会清零，失败或取消的外发请求也计次。次数上限不能保证金额上限。识别时向 DeepSeek 发送通知、截图和日期，智能更新还会发送目标事项的标题、要求和截止时间。邮件服务商会接收目标邮箱及对应邮件正文。
 
 ## 复测
 

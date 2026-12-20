@@ -1,8 +1,7 @@
 FROM maven:3.9.16-eclipse-temurin-17 AS build
 WORKDIR /workspace
 COPY pom.xml ./
-RUN mvn --batch-mode dependency:go-offline
-COPY src ./src
+COPY src/main ./src/main
 RUN mvn --batch-mode package -DskipTests
 
 FROM eclipse-temurin:17-jre

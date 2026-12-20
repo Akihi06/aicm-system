@@ -65,5 +65,8 @@ function reminderText(digest) {
     out += '\n「' + title + '」\n截止 ' + deadline + ' · ' + relative + '\n';
   }
   if (more) out += '\n另有 ' + more + ' 项，请在消息中心查看。\n';
-  return out + '\n登录 AICM 查看详情或更改提醒设置\nhttps://aicm-campus.onrender.com/notifications';
+  const site = PropertiesService.getScriptProperties().getProperty('AICM_PUBLIC_URL') || '';
+  const link = /^https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/?$/.test(site)
+    ? '\n' + site.replace(/\/$/, '') + '/notifications' : '';
+  return out + '\n登录 AICM 消息中心查看详情或更改提醒设置' + link;
 }

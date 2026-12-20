@@ -74,6 +74,7 @@ test('reminders use a fixed template and preserve the verification channel', () 
 
 test('optional digest uses only bounded signed fields, without retaining titles', () => {
   const {send, sent, props} = relay()
+  props.set('AICM_PUBLIC_URL', 'https://team.example.org/')
   const item = {title:'课程报告', deadline:'2027-01-01 18:00', relative:'剩余 2 小时'}
   const mail = items => send({purpose:'REMINDER', code:'000000', digest:{items,more:2}})
   for (const bad of [{title:'X\nY'}, {title:'a.test'}, {relative:'other'}, {deadline:'tomorrow'}])
@@ -83,7 +84,7 @@ test('optional digest uses only bounded signed fields, without retaining titles'
   assert.equal(sent[0][1],'AICM 事项提醒')
   assert.match(sent[0][2],/课程报告」\n截止 2027-01-01 18:00 · 剩余 2 小时/)
   assert.match(sent[0][2],/另有 2 项/)
-  assert.match(sent[0][2],/onrender\.com\/notifications/)
+  assert.match(sent[0][2],/https:\/\/team\.example\.org\/notifications$/)
   assert.doesNotMatch(props.get('AICM_LIMIT'),/课程报告/)
 })
 
@@ -98,4 +99,5 @@ test('date-only deadlines and long overdue intervals match ReminderDigest', () =
   assert.equal(mail([line, {...line,deadline:'2026-12-01 13:00',relative:'已逾期 128 小时 5 分钟'}]), 'AICM_SENT')
   assert.match(sent[0][2], /2027-01-01 当天截止 · 剩余 2 小时/)
   assert.match(sent[0][2], /已逾期 128 小时 5 分钟/)
+  assert.doesNotMatch(sent[0][2], /https:\/\//)
 })

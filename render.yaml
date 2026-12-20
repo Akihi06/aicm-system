@@ -1,8 +1,8 @@
 services:
   - type: web
-    name: aicm-campus
+    name: aicm-web
     runtime: docker
-    branch: feat/aicm-cloud
+    branch: main
     region: singapore
     plan: free
     autoDeployTrigger: "off"
@@ -16,7 +16,5 @@ services:
         sync: false
       - key: TIDB_PASSWORD
         sync: false
-      - key: AICM_AI_DAILY_LIMIT
-        sync: false
-      - key: DEEPSEEK_API_KEY
-        sync: false
+      - key: SPRING_MAIL_TEST_CONNECTION
+        value: "false"

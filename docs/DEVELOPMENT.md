@@ -7,12 +7,28 @@
 | 方式 | 访问入口 | 运行条件 |
 | --- | --- | --- |
 | 分别运行前后端 | [Vite](http://localhost:5173) | 本机 MySQL、Java 和 Node.js，可选 Ollama |
-| 容器运行 | [Nginx](http://localhost:8080) | Docker Compose，MySQL 与 Ollama 使用独立数据卷 |
+| 容器运行 | [Nginx](http://127.0.0.1:8080/account) | Docker Compose，MySQL 与 Ollama 使用独立数据卷 |
 | 公网体验 | [登录或注册](https://aicm-campus.onrender.com/account) | 浏览器访问，站点使用 Render、TiDB Cloud 和 DeepSeek |
 
 本地和公网使用各自的账号和数据库。请用独立的开发库，避免把真实通知或含个人信息的截图用于测试。邮件服务为可选配置，未配置时可使用恢复码。
 
 ## 本地启动
+
+### 一键启动
+
+1. 下载 [v1.0.1 源码包](https://github.com/Akihi06/aicm-system/releases/tag/v1.0.1) 并解压，或克隆仓库。启动 Docker Desktop，使用 Linux 容器和支持 `--wait` 的新版 Docker Compose。预留本机端口 8080。
+2. Windows 双击根目录 `start-local.cmd`。macOS / Linux 在根目录运行 `bash start-local.sh`，首次需要 OpenSSL。脚本会在缺少 `.env` 时生成两个独立的 MySQL 随机密码，保留已有配置。请勿把示例密码用于运行环境。
+3. 首次构建需联网下载镜像和依赖。页面及后端接口就绪后打开 [本地登录页](http://127.0.0.1:8080/account)，自行注册并保存恢复码。Windows 会自动打开浏览器。本地服务只监听回环地址。
+
+| 常用操作 | 仓库根目录命令 |
+| --- | --- |
+| 查看运行状态 | `docker compose ps` |
+| 查看启动失败原因 | `docker compose logs --tail 60 backend nginx mysql` |
+| 停止服务并保留数据 | `docker compose stop` |
+| 恢复已创建的服务 | `docker compose start` |
+| 下载默认本地模型，可选 | `docker compose exec ollama ollama pull qwen3-vl:4b-instruct-q4_K_M` |
+
+Compose 项目名为 `aicm`，同一台机器已有同名项目时会复用它的卷。升级前备份数据库，并保留原 `.env`，重新生成密码不会更改旧卷中的数据库密码。不要运行会删除卷的 `docker compose down -v`。本地账号与公网账号互不通用。默认不发邮件，未下载模型时仍可手动管理事项。
 
 ### 分别运行前后端
 
@@ -37,13 +53,13 @@ pnpm dev
 
 ### 使用 Docker Compose
 
-安装 Docker 和 Compose。在新克隆的仓库根目录将 `.env.example` 复制为 `.env`，填写独立的 `MYSQL_PASSWORD` 和 `MYSQL_ROOT_PASSWORD`，再执行以下命令。
+如需手动配置，在新克隆的仓库根目录将 `.env.example` 复制为 `.env`，填写独立的 `MYSQL_PASSWORD` 和 `MYSQL_ROOT_PASSWORD`，再执行以下命令。
 
 ```bash
 docker compose up --build
 ```
 
-打开 [http://localhost:8080](http://localhost:8080)。Nginx 统一提供页面和 API 入口。MySQL 和 Ollama 只连接内部网络，空的 Ollama 卷没有模型。需要本地 AI 时，可选用上面的分开启动方式，或预先为容器准备模型卷。默认编排未配置邮件服务。
+打开 [本地版](http://127.0.0.1:8080/account)。Nginx 统一提供页面和 API 入口。MySQL 和 Ollama 均不向宿主机发布端口，Ollama 可联网下载模型。
 
 ## 质量检查
 
@@ -53,7 +69,10 @@ docker compose up --build
 ./scripts/verify-structure.sh
 (cd backend && mvn verify)
 (cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test:unit && pnpm build)
+node --test deploy/gmail/relay.test.mjs
 ```
+
+安装 Chrome 和 `playwright-core` 后，运行 `node scripts/login-transition.cjs` 可对刚构建的前端模拟慢速跳转。测试覆盖登录、密码找回、管理员和移动布局，不访问业务库。
 
 实现业务功能前，应先更新 `docs/openapi/openapi.yaml`，并检查 `docs/architecture/design-alignment.md` 中的设计约束。
 
@@ -82,8 +101,8 @@ docker compose up --build
 
 ## 分支与版本
 
-- `main` 是默认开发分支。课程交付标签 `v1.0.0` 指向提交 `efca4ae`，包含 Flyway V1 至 V20。
-- `feat/aicm-cloud` 是 [Render 配置](../render.yaml)指定的发布分支。更新 `main` 不会自动发布到公网。部署参数见[云端部署说明](../deploy/cloud.md)。
+- `main` 维护本地与公网两种启动配置。课程交付标签 `v1.0.0` 保留，`v1.0.1` 包含登录修复和部署入口，两者均含 Flyway V1 至 V20。
+- 现有体验站跟踪 `feat/aicm-cloud`，独立于 `main`。新站通过 [Render 模板](../render.yaml) 使用 `main`，关闭自动发布。详见[云端部署说明](../deploy/cloud.md)。
 
 ## 团队分工
 

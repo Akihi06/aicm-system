@@ -1,0 +1,16 @@
+**
+!pom.xml
+!src/
+!src/main/
+!src/main/**
+**/.env*
+**/*.key
+**/*.pem
+**/*.log
+**/*.secure
+**/*.dpapi
+**/*.pfx
+**/*.p12
+**/private/**
+**/application-local.*
+**/credentials*.json

@@ -55,6 +55,9 @@ public class EmailRecoveryService {
     @Value("${AICM_REMINDER_RELAY:false}")
     private boolean reminderRelay;
 
+    @Value("${AICM_PUBLIC_URL:${RENDER_EXTERNAL_URL:}}")
+    private String publicUrl;
+
     public boolean canRemind() {
         return enabled && (demo || !gmail.configured() || reminderRelay);
     }
@@ -68,7 +71,7 @@ public class EmailRecoveryService {
         mail.setFrom(from);
         mail.setTo(to);
         mail.setSubject("AICM 事项提醒");
-        mail.setText(digest.text());
+        mail.setText(digest.text(publicUrl));
         if(!demo && brevo.configured()) brevo.send(mail);
         else sender.send(mail);
     }

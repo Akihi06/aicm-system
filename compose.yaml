@@ -14,7 +14,7 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -25,7 +25,7 @@ services:
     image: ollama/ollama:latest
     volumes:
       - ollama-data:/root/.ollama
-    networks: [aicm-internal]
+    networks: [aicm-internal, model-download]
     restart: unless-stopped
 
   backend:
@@ -54,7 +54,12 @@ services:
       dockerfile: frontend/Dockerfile
     depends_on: [backend]
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/api/v1/csrf | grep -q 'token' && wget -qO- http://127.0.0.1/account | grep -q '/assets/index-'"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
     networks:
       - aicm-edge
       - aicm-internal
@@ -62,6 +67,7 @@ services:
 
 networks:
   aicm-edge:
+  model-download:
   aicm-internal:
     internal: true
 

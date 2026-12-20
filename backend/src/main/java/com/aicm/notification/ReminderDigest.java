@@ -28,12 +28,16 @@ public record ReminderDigest(List<Line> items, int more) {
         if(minutes==0) return prefix+"不足 1 分钟";
         return prefix+(minutes>=60?" "+minutes/60+" 小时":"")+(minutes%60==0?"":" "+minutes%60+" 分钟");
     }
-    public String text(){
+    public String text(String publicUrl){
         if(items.isEmpty()) return "有事项即将截止或已逾期，请登录 AICM 消息中心查看。可以在提醒设置中关闭邮件。";
         var out=new StringBuilder("以下事项需要关注（北京时间，按发送时计算）\n");
         for(var line:items) out.append("\n「").append(line.title()).append("」\n截止 ")
                 .append(line.deadline()).append(" · ").append(line.relative()).append("\n");
         if(more>0) out.append("\n另有 ").append(more).append(" 项，请在消息中心查看。\n");
-        return out.append("\n登录 AICM 查看详情或更改提醒设置\nhttps://aicm-campus.onrender.com/notifications").toString();
+        out.append("\n登录 AICM 消息中心查看详情或更改提醒设置");
+        if (publicUrl != null && publicUrl.matches("https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?")) {
+            out.append("\n").append(publicUrl.replaceFirst("/$", "")).append("/notifications");
+        }
+        return out.toString();
     }
 }

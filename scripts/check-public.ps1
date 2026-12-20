@@ -1,6 +1,7 @@
-# Read-only preflight for live demonstrations. No sign-in, cookies or business data.
+param([Parameter(Mandatory)][uri]$BaseUrl)
 $ErrorActionPreference = 'Stop'
-$base = 'https://aicm-campus.onrender.com'
+if ($BaseUrl.Scheme -ne 'https' -or $BaseUrl.UserInfo) { throw 'Use an HTTPS site URL without credentials.' }
+$base = $BaseUrl.GetLeftPart([System.UriPartial]::Authority)
 foreach ($path in '/tasks', '/api/v1/csrf') {
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()

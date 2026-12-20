@@ -2,7 +2,16 @@
 
 今天傍晚要选出 12 张参展照片，周五交海报，周六交作品说明。群里又发来一句「海报延期两天」。在 AICM 里，你可以让 AI 把群通知拆成待办，只改海报的截止时间，再看看小组还差谁的照片。
 
-**[在线体验](https://aicm-campus.onrender.com/account)** · [试一条群通知](#试一条群通知) · [本地运行](docs/DEVELOPMENT.md#本地启动) · [开发指南](docs/DEVELOPMENT.md)
+**[在线体验](https://aicm-campus.onrender.com/account)** · [试一条群通知](#试一条群通知) · [下载 v1.0.1](https://github.com/Akihi06/aicm-system/releases/tag/v1.0.1) · [开发指南](docs/DEVELOPMENT.md)
+
+| 使用方式 | 从这里开始 | 数据与 AI |
+| --- | --- | --- |
+| **本地版** | 安装 Docker Desktop，解压源码，Windows 双击 `start-local.cmd`，macOS / Linux 运行 `bash start-local.sh`。[启动说明](docs/DEVELOPMENT.md#本地启动) | 本机 MySQL，按需安装 Ollama 模型 |
+| **公网版** | [直接登录现有站点](https://aicm-campus.onrender.com/account)，或使用下方按钮[自建独立站点](deploy/cloud.md) | 独立 TiDB，按需配置 DeepSeek 和邮件 |
+
+[![一键部署独立公网版到 Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Akihi06/aicm-system)
+
+自建前请准备空的 TiDB 数据库 `aicm`。按钮会打开 Render 的配置确认页，首次需填写数据库主机、用户名和密码。新站默认关闭 AI 和发信，账号及数据与体验站分开。
 
 ![林溪的「我的事项」以四川大学校园为背景，今天要完成小组选片，接下来要交海报和作品说明](docs/screenshots/agenda.png)
 

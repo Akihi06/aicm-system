@@ -14,7 +14,17 @@
 !frontend/tsconfig.json
 !frontend/index.html
 !frontend/vite.config.ts
+!deploy/
+!deploy/nginx/
+!deploy/nginx/nginx.conf
 **/.env*
 **/*.log
 **/*.pem
 **/*.key
+**/*.secure
+**/*.dpapi
+**/*.pfx
+**/*.p12
+**/private/**
+**/application-local.*
+**/credentials*.json

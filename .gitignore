@@ -8,6 +8,21 @@
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.dpapi
+*.secure
+*.bin
+**/private/
+.codex_work/
+*账号与功能*.txt
+*账号与密码*.txt
+*credentials*.json
+*.local.yml
+*.local.yaml
+application-local.yml
+application-local.properties
+*.zip
 
 # Frontend
 frontend/node_modules/

@@ -5,12 +5,43 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   structure:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/verify-structure.sh
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --test deploy/gmail/relay.test.mjs
+
+  local-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify standalone Compose startup
+        run: |
+          bash start-local.sh
+          curl -fsS http://127.0.0.1:8080/account | grep -q '/assets/index-'
+          curl -fsS http://127.0.0.1:8080/api/v1/csrf | grep -q '"token"'
+          docker compose ps
+      - if: failure()
+        run: docker compose logs --tail 60 backend nginx
+      - if: always()
+        run: docker compose down
+
+  cloud-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build standalone cloud image without deploying
+        run: docker build -t aicm-cloud:check .
 
   backend:
     runs-on: ubuntu-latest
@@ -44,4 +75,8 @@ jobs:
         run: pnpm test:unit
       - working-directory: frontend
         run: pnpm build
+      - name: Login transitions with simulated API responses
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-save playwright-core@1.56.1
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/login-transition.cjs
 

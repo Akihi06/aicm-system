@@ -1,6 +1,6 @@
-FROM node:22.18-alpine AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /workspace/frontend
-RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
+RUN npm install -g pnpm@11.25.0
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./

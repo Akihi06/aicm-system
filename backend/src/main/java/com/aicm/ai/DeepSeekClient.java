@@ -37,7 +37,7 @@ public class DeepSeekClient {
     private volatile String lastResult = "尚未发起识别";
 
     public DeepSeekClient(ObjectMapper mapper, JdbcTemplate db, @Value("${DEEPSEEK_API_KEY:}") String key,
-                          @Value("${AICM_AI_DAILY_LIMIT:20}") int limit) {
+                          @Value("${AICM_AI_DAILY_LIMIT:0}") int limit) {
         this.mapper = mapper;
         this.db = db;
         this.key = key.trim();
